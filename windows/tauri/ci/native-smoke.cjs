@@ -10,7 +10,7 @@ const evidence = 'ci-evidence';
 fs.mkdirSync(evidence, { recursive: true });
 const ps = (script) => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' }).trim();
 async function until(check, timeout = 60000) { const end = Date.now()+timeout; while (Date.now()<end) { try { const v=await check(); if(v)return v; }catch{} await new Promise(r=>setTimeout(r,250)); } throw Error('Windows 小样检查超时'); }
-const processExists = (id) => ps(`if (Get-Process -Id ${id} -ErrorAction SilentlyContinue) { 'yes' }`) === 'yes';
+const processExists = (id) => ps(`$p=Get-Process -Id ${id} -ErrorAction SilentlyContinue; if ($null -ne $p) { 'yes' } else { 'no' }`) === 'yes';
 const exists = () => processExists(pid);
 const backendPid = () => ps("Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object LocalPort -eq 7317 | Select-Object -ExpandProperty OwningProcess -Unique");
 const user32 = `Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class TraySmoke { [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint msg, IntPtr w, IntPtr l); }';`;
@@ -59,6 +59,8 @@ let browser, page;
   fs.writeFileSync(evidence+'/native-smoke.json',JSON.stringify(report,null,2));
   console.log(JSON.stringify(report,null,2));
 })().catch(async error=>{
+  page ||= browser?.contexts().flatMap(c=>c.pages())[0];
+  fs.writeFileSync(evidence+'/targets.json',JSON.stringify(browser?.contexts().flatMap(c=>c.pages()).map(p=>p.url())||[],null,2));
   if(page) { await page.screenshot({path:evidence+'/failure.png'}).catch(()=>{}); fs.writeFileSync(evidence+'/page-error.txt',String(await page.locator('body').innerText().catch(()=>''))); }
   console.error(error); process.exitCode=1;
 }).finally(async()=>{ await browser?.close().catch(()=>{}); });

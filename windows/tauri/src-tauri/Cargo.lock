@@ -480,6 +480,7 @@ dependencies = [
 name = "clawchat-windows-prototype"
 version = "0.1.0"
 dependencies = [
+ "dunce",
  "serde",
  "serde_json",
  "tauri",

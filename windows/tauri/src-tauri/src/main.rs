@@ -227,15 +227,26 @@ fn connect_backend(app: tauri::AppHandle, window: WebviewWindow) -> Result<(), S
                 .join(".clawchat"),
         );
     fs::create_dir_all(&data).map_err(|e| e.to_string())?;
-    let log = fs::OpenOptions::new()
+    let mut log = fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(data.join("tauri-shell.log"))
         .map_err(|e| e.to_string())?;
-    let mut command = Command::new(node_path(&root, s.node));
+    // Tauri 的 Windows 资源路径可能带 \\?\ 前缀；Node 22 的入口解析会在盘符处报 EISDIR。
+    // 只简化可安全转换的普通路径，保留长路径、设备路径和网络共享的原有语义。
+    let runtime = dunce::simplified(&runtime);
+    let root_arg = dunce::simplified(&root);
+    let node = node_path(&root, s.node);
+    let node_arg = dunce::simplified(&node);
+    let _ = writeln!(
+        log,
+        "启动后台：node={:?} runtime={:?} root={:?}",
+        node_arg, runtime, root_arg
+    );
+    let mut command = Command::new(node_arg);
     command
-        .arg(&runtime)
-        .arg(&root)
+        .arg(runtime)
+        .arg(root_arg)
         .env("CLAWCHAT_PORT", "7317")
         .env_remove("CLAWCHAT_APP")
         .stdin(Stdio::piped())
@@ -440,6 +451,16 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(windows)]
+    #[test]
+    fn node_entry_uses_normal_windows_drive_path() {
+        use std::path::Path;
+        let raw = Path::new(r"\\?\D:\中文 目录\runtime\backend.mjs");
+        assert_eq!(
+            dunce::simplified(raw),
+            Path::new(r"D:\中文 目录\runtime\backend.mjs")
+        );
+    }
     #[test]
     fn only_chat_home_has_native_access() {
         assert!(chat_url(&"http://127.0.0.1:7317/#g%3A123".parse().unwrap()));

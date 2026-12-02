@@ -53,18 +53,29 @@ jobs:
         run: rustup toolchain install stable --profile minimal
       - name: 选择稳定 Rust 工具链
         run: rustup default stable
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: rust-cache
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             windows/tauri/src-tauri/target
+          restore-keys: windows-tauri-
           key: windows-tauri-${{ hashFiles('windows/tauri/src-tauri/Cargo.toml', 'windows/tauri/src-tauri/Cargo.lock') }}
       - name: Rust 编译与单元检查
         run: cargo test --locked --manifest-path windows/tauri/src-tauri/Cargo.toml
       - name: 生成 Windows 测试安装包（不发布 Release）
         working-directory: windows/tauri
         run: npm run build -- --ci -- --locked
+      - name: 缓存已编译结果（试装失败也不必重编全部依赖）
+        uses: actions/cache/save@v4
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            windows/tauri/src-tauri/target
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
       - name: 试装并验证原生窗口、通知、托盘隐藏与重启
         working-directory: windows/tauri
         shell: pwsh
