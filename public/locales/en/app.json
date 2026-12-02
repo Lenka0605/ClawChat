@@ -395,5 +395,17 @@
   "手机上不显示，免得挡住输入框。": "Hidden on phones so it doesn't cover the input box.",
   "会话很大，这一轮可能要等几分钟才开始回复": "This session is very large; this round may take a few minutes before it starts replying.",
   "已保存称呼：{name}": "Saved display name: {name}",
-  "已恢复默认称呼": "Reset to default name"
+  "已恢复默认称呼": "Reset to default name",
+  "正在从 GitHub 查找最新安装包…": "Checking GitHub for the latest installer…",
+  "正在下载 {ver}（{pct}%，{loaded} / {total}）…": "Downloading {ver} ({pct}%, {loaded} / {total})…",
+  "正在下载 {ver}（{loaded}）…": "Downloading {ver} ({loaded})…",
+  "正在校验安装包完整性…": "Verifying installer integrity…",
+  "校验通过，正在打开安装程序…": "Verified. Opening installer…",
+  "已打开安装程序，请按向导完成安装": "Installer opened. Follow the setup wizard to finish.",
+  "安装 Windows 原生窗口": "Install Windows Native Window",
+  "将从 GitHub 下载最新的 Windows 原生窗口安装包并自动打开。安装时 Windows 可能会提示安全拦截，点「更多信息 → 仍要运行」即可，原有聊天记录和记忆不受影响。": "This will download and open the latest Windows native installer from GitHub. If Windows SmartScreen appears, click “More info → Run anyway”. Your chat history and memory won't be affected.",
+  "下载并安装": "Download & Install",
+  "正在下载…": "Downloading…",
+  "安装原生窗口失败": "Failed to install the native window",
+  "安装原生窗口": "Install Native Window"
 }

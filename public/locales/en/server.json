@@ -175,5 +175,22 @@
   "{name} 的上一条换档申请被新的申请替换了": "{name}'s previous switch request was replaced by a newer one",
   "中途插的话那一轮没做完：{error}": "The turn for the message you added mid-task didn't finish: {error}",
   "{name} 的会话已经用了 {pct}% 的上下文，每一轮都要把整份记录发一遍，可能要等好几分钟才开始回复，看起来像没反应。建议现在就给它换个新会话，换的时候可以选一位同事把情况交代给它，项目文件夹里的东西都还在。": "{name}'s session has used {pct}% of its context. Every turn resends the whole history, so it may take several minutes before it starts replying and can look unresponsive. Consider starting a fresh session now; you can pick a teammate to brief it, and the project folder stays as it is.",
-  "{name} 的会话已经用了 {pct}% 的上下文，再往后每一轮会越来越慢、越来越费额度。建议这批活告一段落时给它换个新会话，换的时候可以选一位同事把情况交代给它。": "{name}'s session has used {pct}% of its context. From here each turn gets slower and uses more quota. Consider starting a fresh session when this batch of work wraps up; you can pick a teammate to brief it."
+  "{name} 的会话已经用了 {pct}% 的上下文，再往后每一轮会越来越慢、越来越费额度。建议这批活告一段落时给它换个新会话，换的时候可以选一位同事把情况交代给它。": "{name}'s session has used {pct}% of its context. From here each turn gets slower and uses more quota. Consider starting a fresh session when this batch of work wraps up; you can pick a teammate to brief it.",
+  "只支持在这台电脑本机安装原生窗口，不能在手机上操作": "Installing the native window is only supported on this computer, not from a phone",
+  "原生窗口安装包仅适用于 Windows 电脑": "The native window installer is only for Windows computers",
+  "当前已经在使用 Windows 原生窗口，无需重复安装": "You're already using the Windows native window",
+  "正在下载原生窗口安装包，请稍候": "Already downloading the native window installer, please wait",
+  "安装包下载地址不在 GitHub 官方域名下，已取消下载": "Download URL is not on an official GitHub domain; download cancelled",
+  "下载跳转地址无效，请稍后再试": "Invalid download redirect URL, please try again later",
+  "下载跳转次数过多，已取消下载": "Too many download redirects; download cancelled",
+  "还没有发布过 Windows 原生窗口安装包，请稍后再试": "No Windows native window release has been published yet; please try again later",
+  "暂时连不上 GitHub（HTTP {code}），请稍后再试": "Couldn't reach GitHub (HTTP {code}); please try again later",
+  "最新版本缺少安装包或校验文件，请稍后再试": "The latest release is missing the installer or checksum file; please try again later",
+  "下载校验文件失败（HTTP {code}），请稍后再试": "Failed to download the checksum file (HTTP {code}); please try again later",
+  "校验文件里找不到对应安装包的校验值，已取消下载": "Checksum for this installer wasn't found in SHA256SUMS.txt; download cancelled",
+  "下载安装包失败（HTTP {code}），请稍后再试": "Failed to download the installer (HTTP {code}); please try again later",
+  "安装包体积异常，已取消下载": "Installer size is unexpected; download cancelled",
+  "安装包校验未通过，已删除损坏的文件，请重试": "Installer checksum verification failed; the corrupted file was deleted. Please try again.",
+  "安装包已下载好，但无法自动打开：{error}": "Installer downloaded, but couldn't be opened automatically: {error}",
+  "下载安装包失败：{error}": "Failed to download the installer: {error}"
 }

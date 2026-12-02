@@ -45,7 +45,7 @@ export async function createBackend({ root, dataDir = process.env.CLAWCHAT_HOME 
     fs.mkdirSync(dataDir, { recursive: true });
     const log = fs.openSync(path.join(dataDir, 'server.log'), 'a');
     const guard = makeGuard(); guards.push(guard);
-    const env = { ...process.env, ...guard.env, CLAWCHAT_HOME: dataDir, CLAWCHAT_PORT: String(port) };
+    const env = { ...process.env, ...guard.env, CLAWCHAT_HOME: dataDir, CLAWCHAT_PORT: String(port), CLAWCHAT_SHELL: 'tauri' };
     // 不能让 Windows 外壳误走 Mac 的重新打包脚本。
     delete env.CLAWCHAT_APP;
     let child;

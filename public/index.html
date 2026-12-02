@@ -516,6 +516,19 @@
             <h3>这次更新的内容</h3>
             <div class="group-box"><ul class="update-changes" id="update-changes"></ul></div>
           </section>
+          <section class="form-section" id="win-shell-section" hidden>
+            <h3>Windows 原生窗口</h3>
+            <div class="group-box">
+              <div class="list-row">
+                <span class="row-text"><b>安装原生窗口</b><small>换成 Windows 原生窗口，支持托盘和系统通知，聊天记录不受影响</small></span>
+                <button type="button" class="secondary" id="btn-install-win-shell">安装原生窗口</button>
+              </div>
+              <div class="win-shell-progress" id="win-shell-progress" hidden>
+                <div class="win-shell-bar"><span id="win-shell-bar-fill"></span></div>
+                <div class="win-shell-text" id="win-shell-status"></div>
+              </div>
+            </div>
+          </section>
           <section class="form-section">
             <div class="group-box">
               <div class="form-row"><span>当前版本</span><span class="row-value" id="set-version"></span></div>

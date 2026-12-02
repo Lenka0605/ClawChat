@@ -21,7 +21,7 @@ const fixture = () => {
 const streams=new Set();const server=http.createServer((req,res)=>{
 if(req.url==='/api/events'){res.writeHead(200,{'Content-Type':'text/event-stream'});res.write('data: {"type":"ready"}\\n\\n');streams.add(res);req.on('close',()=>streams.delete(res));return}
 if(req.url==='/api/health')return res.end(JSON.stringify({ok:true,commit:'a'.repeat(40)}));
-if(req.url==='/api/app')return res.end(JSON.stringify({version:'0.7.98',dataDir:process.env.CLAWCHAT_HOME}));
+if(req.url==='/api/app')return res.end(JSON.stringify({version:'0.7.98',dataDir:process.env.CLAWCHAT_HOME,shell:process.env.CLAWCHAT_SHELL||''}));
 if(req.url==='/api/app/quit' && req.headers['x-clawchat']==='1'){fs.writeFileSync(path.join(process.env.CLAWCHAT_HOME,'saved'),'yes');res.end('{"ok":true}');for(const s of streams)s.end();server.close(()=>process.exit(0));return}
 res.writeHead(404);res.end('{}');});server.listen(Number(process.env.CLAWCHAT_PORT),'127.0.0.1');`);
   return root;
@@ -33,6 +33,7 @@ test('启动自己的后台、复用已运行服务；退出先保存数据，�
   const root=fixture(),dataDir=path.join(root,'data'),p=await port();let backend;
   try {
     backend=await createBackend({root,dataDir,port:p});assert.equal(await backend.alive(),true);
+    const appRes=await (await fetch(`http://127.0.0.1:${p}/api/app`)).json();assert.equal(appRes.shell,'tauri');
     const attached=await createBackend({root,dataDir,port:p});assert.equal(await attached.alive(),true);
     const a=backend.stop(),b=backend.stop();assert.strictEqual(a,b);assert.equal(await a,true);assert.equal(fs.readFileSync(path.join(dataDir,'saved'),'utf8'),'yes');
     await attached.stop();

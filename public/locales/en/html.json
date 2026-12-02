@@ -139,5 +139,8 @@
   "称呼": "Your Name",
   "你的称呼": "Your name",
   "留空则默认称呼「老板」": "Leave blank to use default",
-  "填好后，你发的消息会显示这个名字，AI 也会这样称呼你。": "When set, your messages show this name and AIs will address you by it."
+  "填好后，你发的消息会显示这个名字，AI 也会这样称呼你。": "When set, your messages show this name and AIs will address you by it.",
+  "Windows 原生窗口": "Windows Native Window",
+  "安装原生窗口": "Install Native Window",
+  "换成 Windows 原生窗口，支持托盘和系统通知，聊天记录不受影响": "Switch to the native Windows app with system tray and notifications. Your chat history stays intact."
 }

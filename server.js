@@ -10,7 +10,7 @@ import { Store, ROOM_DEFAULTS, DATA_DIR, saveConfig, readConfig, cleanUserName, 
 import { Hub, dmRoom, EFFORT_ORDER } from './lib/hub.js';
 import { AGENTS, runAgent, IS_WIN, setupPath, detectEngines, probeModel, updateEngine, deepseekModels, providerModelsFor, sessionUsage, addExtraMember, removeExtraMember, ensureExtraMember, installEngine, INSTALLERS, loginEngine, LOGINS, readCodexRateLimits, readGrokRateLimits, readGeminiRateLimits } from './lib/agents.js';
 import { PROVIDERS, providerKey, validApiBase, ensureApiBridge } from './lib/providers.js';
-import { appInfo, checkUpdate, pullUpdate, scheduleRestart, bootCommit, takeRollback } from './lib/updater.js';
+import { appInfo, checkUpdate, pullUpdate, scheduleRestart, bootCommit, takeRollback, installWindowsShell } from './lib/updater.js';
 import { tr, setLang, getLang, dictScript } from './lib/i18n.js';
 import { requestAccess, remoteInfo, setRemote, initRemote, repairRemote, publicHost, decodeLogin } from './lib/remote.js';
 import { squareIcon } from './lib/icon-fix.js';
@@ -920,6 +920,8 @@ async function api(req, res, url, access = 'local') {
       projectsDir: PROJECTS_DIR,
       platform: process.platform,
       inApp: process.env.CLAWCHAT_APP === '1',
+      shell: process.env.CLAWCHAT_SHELL || '',
+      remote: access !== 'local',
       userName: cleanUserName(readConfig().userName),
       restartPending: pendingRestart,
       updateRollback, // 上次升级后新版本没能启动，已经退回原来的版本：{ from, to, fromVersion, toVersion }
@@ -1009,8 +1011,15 @@ async function api(req, res, url, access = 'local') {
     }
   }
   if (parts[0] === 'app') {
-    if (method === 'GET' && !parts[1]) return send(res, 200, { ...(await appInfo()), dataDir: DATA_DIR, projectsDir: PROJECTS_DIR });
+    if (method === 'GET' && !parts[1]) return send(res, 200, { ...(await appInfo()), dataDir: DATA_DIR, projectsDir: PROJECTS_DIR, remote: access !== 'local' });
     if (method === 'POST' && parts[1] === 'check-update') return send(res, 200, await checkUpdate());
+    if (method === 'POST' && parts[1] === 'install-win-shell') {
+      if (access !== 'local') return send(res, 403, { ok: false, error: tr('只支持在这台电脑本机安装原生窗口，不能在手机上操作') });
+      const result = await installWindowsShell({
+        onProgress: (p) => hub.emit('event', { type: 'win-shell-progress', ...p }),
+      });
+      return send(res, result.status || (result.ok ? 200 : 500), result);
+    }
     // when：'idle' 等大家这一轮都干完再重启；不传就马上重启（正在干的活重启后自动接着做）
     // 等大家干完再更新的：先不拉新代码（免得页面先换成新的、服务还是旧的），干完了再拉、再重启
     if (method === 'POST' && parts[1] === 'update') {
