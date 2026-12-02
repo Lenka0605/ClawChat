@@ -3,7 +3,7 @@
 // - 干活中：这个群里它有一轮正在跑（含分身）
 // - 等确认：当前聊天里有它的换档申请，还没点「同意 / 不用换」
 // - 其余时候待命
-// 点小人 = @ 它；按住左右拖 = 换位置（顺序存在本机）。默认关，在「设置 → 外观」里打开。
+// 点小人 = @ 它；按住左右拖 = 换位置（顺序存在本机）。默认打开，在「设置 → 通用」里可以关掉。
 // 只读 app.js 里的 S、currentConv 等全局状态，不改服务端；手机上不显示，免得挡住输入框。
 (() => {
   const KEY_ON = 'clawchat.companions';
@@ -21,7 +21,7 @@
     get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
     set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
   };
-  const enabled = () => store.get(KEY_ON) === '1';
+  const enabled = () => store.get(KEY_ON) !== '0'; // 默认打开；老板在设置里关掉才存 '0'
   const styleId = () => (STYLES.includes(store.get(KEY_STYLE)) ? store.get(KEY_STYLE) : 'chibi');
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   const narrow = window.matchMedia('(max-width: 600px)');
@@ -70,7 +70,7 @@
     return 'idle';
   }
 
-  // 图片只取一次：取到了重画用到它的小人，取不到（比如没装 ChatGPT.app）记下来改画备用图标
+  // 图片只取一次：取到了重画用到它的小人，取不到记下来，有备用图标的改画备用图标
   const images = new Map(); // url -> { img, ok, failed }
   function image(url) {
     let e = images.get(url);
@@ -118,7 +118,7 @@
     ctx.drawImage(img, sx, sy, sw, sh, (HD - w) / 2, HD - h, w, h);
   }
 
-  // 平滑小图标：Cursor 的立方体、API 的尖括号；Codex 桌宠取不到时 ChatGPT 用一个圆脸小方块
+  // 平滑小图标：Cursor 的立方体、API 的尖括号；ChatGPT 的 Q 版图取不到时用一个圆脸小方块
   function drawSymbol(it, id) {
     const ctx = it.ctx;
     ctx.clearRect(0, 0, HD, HD);
@@ -173,16 +173,8 @@
     if (kind === 'symbol') return drawSymbol(it, sp.id);
     if (kind === 'frames') {
       const e = image(`${sp.base}-${frameIndex(it)}.webp`);
+      if (e.failed && sp.fallback) return drawSymbol(it, sp.fallback);
       if (e.ok) drawImage(it, e.img, 0, 0, e.img.naturalWidth, e.img.naturalHeight);
-      return;
-    }
-    if (kind === 'sheet') {
-      const e = image(sp.src);
-      if (e.failed) return drawSymbol(it, sp.fallback);
-      if (!e.ok) return;
-      const [col, row] = sp.cells[frameIndex(it)] || sp.cells[0];
-      const w = e.img.naturalWidth / sp.cols, h = e.img.naturalHeight / sp.rows;
-      drawImage(it, e.img, col * w, row * h, w, h);
     }
   }
 
@@ -190,7 +182,6 @@
   function preload(agent) {
     const sp = spriteOf(agent);
     if (kindOf(sp) === 'frames') for (let i = 0; i < 6; i++) image(`${sp.base}-${i}.webp`);
-    if (kindOf(sp) === 'sheet') image(sp.src);
   }
 
   function label(agent, state) {
@@ -334,7 +325,7 @@
     STYLES,
     enabled,
     style: styleId,
-    setEnabled(on) { store.set(KEY_ON, on ? '1' : null); sig = ''; start(); },
+    setEnabled(on) { store.set(KEY_ON, on ? '1' : '0'); sig = ''; start(); },
     setStyle(id) { store.set(KEY_STYLE, STYLES.includes(id) ? id : null); sig = ''; start(); },
   };
 

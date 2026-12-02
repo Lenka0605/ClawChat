@@ -173,5 +173,7 @@
   "{name} 想在接下来换成 {tier}": "{name} would like to switch to {tier} from now on",
   "{name} 接下来换成 {tier}": "{name} switches to {tier} from now on",
   "{name} 的上一条换档申请被新的申请替换了": "{name}'s previous switch request was replaced by a newer one",
-  "中途插的话那一轮没做完：{error}": "The turn for the message you added mid-task didn't finish: {error}"
+  "中途插的话那一轮没做完：{error}": "The turn for the message you added mid-task didn't finish: {error}",
+  "{name} 的会话已经用了 {pct}% 的上下文，每一轮都要把整份记录发一遍，可能要等好几分钟才开始回复，看起来像没反应。建议现在就给它换个新会话，换的时候可以选一位同事把情况交代给它，项目文件夹里的东西都还在。": "{name}'s session has used {pct}% of its context. Every turn resends the whole history, so it may take several minutes before it starts replying and can look unresponsive. Consider starting a fresh session now; you can pick a teammate to brief it, and the project folder stays as it is.",
+  "{name} 的会话已经用了 {pct}% 的上下文，再往后每一轮会越来越慢、越来越费额度。建议这批活告一段落时给它换个新会话，换的时候可以选一位同事把情况交代给它。": "{name}'s session has used {pct}% of its context. From here each turn gets slower and uses more quota. Consider starting a fresh session when this batch of work wraps up; you can pick a teammate to brief it."
 }

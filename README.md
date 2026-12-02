@@ -220,7 +220,7 @@ ChatGPT（Codex）每看一张图，包括它自己刚做出来的图，都会�
 
 - 侧栏底部可以切换「浅色 / 深色 / 自动」，自动就是跟随系统。
 - 界面参考 macOS 的「信息」App：侧栏半透明毛玻璃，窗口没有标题栏，顶部空白处可以拖动窗口，双击可以缩放。
-- **像素伙伴**：在「设置 → 通用」里打开后，输入框上方会站一排小人，每位 AI 一个：它在干活时动起来，有事等你确认（换档申请、联合群的动手审批）时举手，其余时候待命。点小人就 @ 它，按住左右拖可以换位置。造型可选「Q 版形象」（默认）或「精致微雕」。默认关着，手机上不显示。Q 版里 ChatGPT 用的是 Codex 自带的桌宠，从你电脑上装的 ChatGPT.app 里读取；没装就显示一个小图标。
+- **像素伙伴**：输入框上方会站一排小人，每位 AI 一个：它在干活时动起来，有事等你确认（换档申请、联合群的动手审批）时举手，其余时候待命。点小人就 @ 它，按住左右拖可以换位置。造型可选「Q 版形象」（默认）或「精致微雕」。默认打开，不想要的话在「设置 → 通用」里关掉；手机上不显示。
 
 ## 在手机上用（出门在外）
 
@@ -321,5 +321,5 @@ npm run app     # 重新生成 ClawChat.app
 
 ClawChat 使用 [PolyForm Noncommercial 1.0.0](LICENSE) 许可：**可以免费使用、修改、分享给别人，但不能拿去卖钱或做商业用途**。个人学习、自己用、公益和研究机构使用都没问题；想商用请先联系作者。转发或改版时，要连同 `LICENSE` 文件和里面的「Required Notice」一起保留。
 
-像素伙伴的部分图片另有授权（DeepSeek 鲸鱼娘是 CC BY-NC-SA 4.0，Gemini、Grok、GLM 的 Q 版形象来自社区作者 ZipZipPipe），署名和条款见 [`public/companions/NOTICE.md`](public/companions/NOTICE.md)。
+像素伙伴的部分图片另有授权（DeepSeek 鲸鱼娘是 CC BY-NC-SA 4.0，ChatGPT、Gemini、Grok、GLM 的 Q 版形象来自社区作者 ZipZipPipe），署名和条款见 [`public/companions/NOTICE.md`](public/companions/NOTICE.md)。
 

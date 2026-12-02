@@ -135,5 +135,9 @@
   "恢复默认": "Reset to Default",
   "聊天列表": "Chats",
   "借 Claude Code": "runs on Claude Code",
-  "完成": "Done"
+  "完成": "Done",
+  "称呼": "Your Name",
+  "你的称呼": "Your name",
+  "留空则默认称呼「老板」": "Leave blank to use default",
+  "填好后，你发的消息会显示这个名字，AI 也会这样称呼你。": "When set, your messages show this name and AIs will address you by it."
 }

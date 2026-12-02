@@ -392,5 +392,8 @@
   "造型": "Style",
   "精致微雕": "Studio",
   "软萌像素宠": "Kawaii",
-  "手机上不显示，免得挡住输入框。": "Hidden on phones so it doesn't cover the input box."
+  "手机上不显示，免得挡住输入框。": "Hidden on phones so it doesn't cover the input box.",
+  "会话很大，这一轮可能要等几分钟才开始回复": "This session is very large; this round may take a few minutes before it starts replying.",
+  "已保存称呼：{name}": "Saved display name: {name}",
+  "已恢复默认称呼": "Reset to default name"
 }

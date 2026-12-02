@@ -31,6 +31,8 @@ const S = {
   openSteps: new Set(), // 展开着的「过程」：roomId:seq（重画后保持展开）
   rendered: null, // 当前会话画到了哪：{ key, from }（长对话只画最近一段）
   sessionImages: new Map(), // roomId -> { gpt: 会话里存的图片字节数 }（会话太重时顶部按钮上提醒）
+  sessionUsage: new Map(), // roomId -> { agent: { used, window } }（会话上下文用了多少，干活卡片上提示）
+  sessionFetches: new Set(), // 正在请求会话用量的 roomId，同一时间只发一个
   newBelow: 0, // 往上翻着的时候来了几条新消息（标在「回到最新」按钮上）
   pinned: true, // 是不是贴着最底下（消息列表变高时继续贴着；自己往上翻、跳到某条消息时就不贴了）
   messages: new Map(), // 会话 key（g:群 / d:群:成员）-> message[]，每个会话各存各取，私聊不会被群消息挤掉
@@ -62,6 +64,7 @@ const S = {
   folders: [], // 侧栏的收纳组：[{ id, name }]，群对象上的 folder 字段记它在哪个组
   defaults: {},
   projectsDir: '',
+  userName: '',
   editing: null,
 };
 
@@ -2300,7 +2303,7 @@ function highlight(text, q) {
 const plainText = (t) => String(t).replace(/\*\*|`/g, '').replace(/\s+/g, ' ').trim();
 
 // 「谁说的」：AI 之间的私聊写成「Claude → DeepSeek」
-const speakerOf = (m) => (m.from === 'user' ? tr('我') : m.pm ? `${agentName(m.from)} → ${agentName(m.pm)}` : agentName(m.from));
+const speakerOf = (m) => (m.from === 'user' ? S.userName || tr('我') : m.pm ? `${agentName(m.from)} → ${agentName(m.pm)}` : agentName(m.from));
 
 const SP = { q: '', tab: 'all', from: '', room: '', res: null, active: 0, seq: 0, loading: false };
 const SHORT_CONVS = 4; // 「全部」里聊天只列几个，多的点「查看全部」
@@ -2373,8 +2376,8 @@ function filtersHtml(convs) {
   const known = ['user', ...AGENT_IDS];
   const gone = Object.keys(res.facets.from).filter((a) => !known.includes(a)); // 已经删掉的多开成员：历史消息还在，也能按它筛
   const people = [...known, ...gone].filter((a) => res.facets.from[a] || a === SP.from);
-  const fromLabel = SP.from ? (SP.from === 'user' ? tr('我') : agentName(SP.from)) : tr('谁说的');
-  const fromSel = `<label class="spot-chip pick${SP.from ? ' on' : ''}"><span>${esc(fromLabel)}</span>${CHEVRON}<select id="spot-from">${opt('', tr('所有人说的'), 0, SP.from)}${people.map((a) => opt(a, a === 'user' ? tr('我') : agentName(a), res.facets.from[a], SP.from)).join('')}</select></label>`;
+  const fromLabel = SP.from ? (SP.from === 'user' ? S.userName || tr('我') : agentName(SP.from)) : tr('谁说的');
+  const fromSel = `<label class="spot-chip pick${SP.from ? ' on' : ''}"><span>${esc(fromLabel)}</span>${CHEVRON}<select id="spot-from">${opt('', tr('所有人说的'), 0, SP.from)}${people.map((a) => opt(a, a === 'user' ? S.userName || tr('我') : agentName(a), res.facets.from[a], SP.from)).join('')}</select></label>`;
   const rooms = S.rooms.filter((r) => res.facets.rooms[r.id] || r.id === SP.room);
   const roomLabel = SP.room ? roomById(SP.room)?.name || tr('哪个群') : tr('哪个群');
   const roomSel = `<label class="spot-chip pick${SP.room ? ' on' : ''}"><span>${esc(roomLabel)}</span>${CHEVRON}<select id="spot-room">${opt('', tr('所有聊天'), 0, SP.room)}${rooms.map((r) => opt(r.id, r.name, res.facets.rooms[r.id], SP.room)).join('')}</select></label>`;
@@ -2758,7 +2761,7 @@ const REPLY_ICON =
   '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>';
 
 function whoLabel(from) {
-  return from === 'user' ? tr('我') : agentLabel(from);
+  return from === 'user' ? S.userName || tr('我') : agentLabel(from);
 }
 
 // 一小段原话（回复栏、引用里用）：去掉 Markdown 符号，链接只留文字，读起来干净
@@ -2829,8 +2832,9 @@ function messageHtml(roomId, m, prev, conv) {
       ? `<button class="quote edit-quote" data-jump="${m.editOf.seq}" title="${tr('跳到原消息')}"><b>${tr('修改了')}</b><span>${esc(String(m.editOf.text || '').replace(/\s+/g, ' '))}</span></button>`
       : '';
     const actions = `<div class="msg-actions">${time}${copyBtn}${act(`data-edit="${m.seq}"`, tr('编辑'), EDIT_ICON)}${replyBtn}</div>`;
-    // 联合群里把自己发的标成「你」，和对方老板的消息区分开
-    const mineName = jroom?.joint ? `<div class="msg-name">${tr('你')}</div>` : '';
+    // 设了自定义称呼就显示称呼；没设时，只在联合群里标成「你」，和对方老板的消息区分开
+    const mineLabel = S.userName || (jroom?.joint ? tr('你') : '');
+    const mineName = mineLabel ? `<div class="msg-name">${esc(mineLabel)}</div>` : '';
     return `${sep}<div class="msg user" data-seq="${m.seq}">${avatarHtml('user')}<div class="msg-body">${mineName}${edited}${quote}${imagesHtml(roomId, m.images)}${text}${actions}</div></div>`;
   }
   const dur = m.durationMs ? tr('用时 {time}', { time: fmtDur(m.durationMs) }) : '';
@@ -3306,6 +3310,15 @@ function convRuns(conv) {
   return S.runs.filter((r) => runInConv(r, conv));
 }
 
+// 会话已经用到八成：干活时提醒一下这一轮可能等得久（分身不算，接口里的用量是本体会话的）
+const SESSION_HINT_AT = 0.8;
+function sessionHint(r) {
+  if (r.side) return '';
+  const u = S.sessionUsage.get(r.roomId)?.[r.agent];
+  if (!u?.window || !u.used || u.used / u.window < SESSION_HINT_AT) return '';
+  return tr('会话很大，这一轮可能要等几分钟才开始回复');
+}
+
 const IDLE_WARN = 2 * 60 * 1000; // 这么久没有任何动静，就提示可能卡住了
 
 // 「可能卡住了」的提示：本体可以换新会话重来，分身只能停止
@@ -3455,6 +3468,7 @@ function renderLive() {
             <svg viewBox="0 0 10 10" width="8" height="8"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`
         : '';
       const groupSide = r.side && !r.dm && !r.peer; // 本体在老板私聊里忙，分身先在群里回话
+      const contextHint = sessionHint(r);
       const sideTag = r.side
         ? `<span class="side-tag" title="${groupSide ? tr('本体在私聊里忙，分身先来群里回话（只能看，不能改）') : r.peer ? tr('本体在群里忙，分身先来回同事的私聊（只能看，不能改）') : tr('本体在群里忙，分身先来回你的私聊（只能看，不能改）')}">${tr('分身')}</span>`
         : '';
@@ -3469,6 +3483,7 @@ function renderLive() {
         ${toggle}${
           r.side ? '' : `<button class="live-fresh-mini" data-agent="${esc(r.agent)}" title="${tr('会话太重、卡住时用：结束这一轮，换个新会话重来')}">${tr('换新会话')}</button>`
         }<button class="live-stop" data-agent="${esc(r.agent)}" data-only="${r.side ? 'side' : 'main'}">${tr('停止')}</button></div>
+        ${contextHint ? `<div class="live-context-hint" data-live-context>${esc(contextHint)}</div>` : ''}
         <div class="live-idle" data-idle="${esc(key)}"${idleText(r, key) ? '' : ' hidden'}><span>${esc(idleText(r, key))}</span>${
           r.side ? '' : `<button class="live-fresh" data-agent="${esc(r.agent)}">${tr('换新会话重来')}</button>`
         }</div>
@@ -3640,6 +3655,26 @@ function keepBottom(fn) {
 
 // ---------------- 状态与事件 ----------------
 
+function setUserName(name, rerender = true) {
+  const next = String(name || '');
+  const changed = next !== S.userName;
+  S.userName = next;
+  const input = $('#user-name-input');
+  if (input && document.activeElement !== input) input.value = next;
+  if (!rerender || !changed) return;
+  if (currentConv()) {
+    const s = $('#scroller');
+    const top = s ? s.scrollTop : 0;
+    const pinned = S.pinned;
+    renderMessages();
+    if (s) {
+      if (pinned) scrollToBottom();
+      else s.scrollTop = top;
+    }
+  }
+  if (S.replyTo?.from === 'user') $('#reply-who').textContent = tr('回复 {name}', { name: whoLabel('user') });
+}
+
 function applyState(st) {
   S.rooms = st.rooms || [];
   S.agents = st.agents || {};
@@ -3651,6 +3686,7 @@ function applyState(st) {
   S.engines = st.engines || {};
   S.usage = st.usage || {};
   S.projectsDir = st.projectsDir || '';
+  setUserName(st.userName || '', false);
   S.queued = st.queued || [];
   setRuns(st.runs || []);
   if (st.restartPending) setRestartPending(st.restartPending, '', true);
@@ -3670,8 +3706,11 @@ function showUpdateRollback(info) {
 }
 
 function setRuns(runs) {
+  const before = new Set(S.runs.map(liveKey));
   S.runs = runs;
   const keys = new Set(runs.map(liveKey));
+  const startedRooms = new Set(runs.filter((r) => !before.has(liveKey(r))).map((r) => r.roomId));
+  for (const roomId of startedRooms) refreshSessions(roomId); // 这一轮开始：取一下会话用到多少，干活卡片上提示
   for (const k of [...S.live.keys()]) if (!keys.has(k)) { S.live.delete(k); S.liveDropped.delete(k); }
   for (const k of [...S.liveOpen]) if (!keys.has(k)) S.liveOpen.delete(k);
   for (const k of [...S.liveSeen]) if (!keys.has(k)) S.liveSeen.delete(k);
@@ -3965,7 +4004,7 @@ async function openConv(key, { keepFocus = false, stayList = false, fromHistory 
     S.newBelow = 0;
     loadDraft(key);
     restoreAttachments(key);
-    refreshSessionImages(c.roomId);
+    refreshSessions(c.roomId);
   }
   storeSet('clawchat.current', key);
   S.unread.delete(key);
@@ -4113,7 +4152,7 @@ function renderTargets(room, dm) {
 }
 
 function onMessage(roomId, m) {
-  if (m.from === 'gpt' || (m.from === 'system' && m.action?.type === 'fresh')) refreshSessionImages(roomId);
+  if (m.from === 'gpt' || (m.from === 'system' && m.action?.type === 'fresh')) refreshSessions(roomId);
   const key = convOf(roomId, m); // 这条属于哪个会话：群、某人跟老板的私聊、或者两位 AI 之间的私聊
   const list = S.messages.get(key);
   if (list) {
@@ -4255,6 +4294,9 @@ function handleEvent(ev) {
     case 'folders':
       S.folders = ev.folders || [];
       renderConvs();
+      break;
+    case 'user-name':
+      setUserName(ev.userName || '');
       break;
     case 'engines':
       S.engines = ev.engines || {};
@@ -5846,6 +5888,8 @@ async function downloadAndroid(e) {
 async function openSettings(tab = 'general') {
   const dlg = $('#dlg-settings');
   $('#quit-section').hidden = hasNative(); // Mac 应用按 ⌘Q 退出；Windows 和浏览器里在这里退出
+  const nameInput = $('#user-name-input');
+  if (nameInput && document.activeElement !== nameInput) nameInput.value = S.userName || '';
   if (!dlg.open) dlg.showModal();
   reportDragRegions();
   showSettingsTab(tab);
@@ -6206,7 +6250,7 @@ async function freshAgent(agent, btn, roomId = currentConv()?.roomId) {
     if (done && roomFormSnapshot() === roomFormSnapshot.saved) closeDialog(settings);
     else setTimeout(() => loadSessions(roomById(roomId)), 600);
   }
-  setTimeout(() => refreshSessionImages(roomId), 600);
+  setTimeout(() => refreshSessions(roomId), 600);
 }
 
 // 老板选了自己来交代：群里在输入框 @ 上它，私聊、单聊里直接说就行。群设置还开着的话，等关掉再填，免得抢焦点
@@ -6228,18 +6272,25 @@ const HEAVY = [8 * 1048576, 13 * 1048576];
 const heavyLevel = (bytes) => HEAVY.filter((n) => bytes >= n).length;
 const sessionImages = (roomId, agent) => S.sessionImages.get(roomId)?.[agent] || 0;
 
-async function refreshSessionImages(roomId) {
+// 取会话用量：图片到量时更新顶部提醒；上下文到八成时，正在干活的卡片上提示这一轮可能等得久
+async function refreshSessions(roomId) {
   const room = roomById(roomId);
-  if (!room?.members.includes('gpt')) return;
+  if (!room || S.sessionFetches.has(roomId)) return;
+  S.sessionFetches.add(roomId);
   try {
     const { sessions } = await api('GET', `/api/rooms/${roomId}/sessions`);
+    S.sessionUsage.set(roomId, sessions || {});
     const before = sessionImages(roomId, 'gpt');
     S.sessionImages.set(roomId, Object.fromEntries(Object.entries(sessions).map(([a, s]) => [a, s.images || 0])));
-    if (heavyLevel(before) !== heavyLevel(sessionImages(roomId, 'gpt')) && currentConv()?.roomId === roomId) {
+    if (room.members.includes('gpt') && heavyLevel(before) !== heavyLevel(sessionImages(roomId, 'gpt')) && currentConv()?.roomId === roomId) {
       $('#model-switch')._html = null;
       renderShell();
     }
+    if (currentConv()?.roomId === roomId && convRuns(currentConv()).length) keepBottom(renderLive);
   } catch {}
+  finally {
+    S.sessionFetches.delete(roomId);
+  }
 }
 
 // 什么时候该换新会话：写在每一位的会话下面
@@ -6264,6 +6315,7 @@ async function loadSessions(room) {
   if (!room) return;
   try {
     const { sessions } = await api('GET', `/api/rooms/${room.id}/sessions`);
+    S.sessionUsage.set(room.id, sessions || {});
     box.innerHTML = room.members
       .map((a) => {
         const s = sessions[a] || {};
@@ -7349,6 +7401,39 @@ function bind() {
     if (next === I18N.lang) return;
     location.reload(); // 整个界面按新语言重画
   };
+  const userNameInput = $('#user-name-input');
+  let userNameSaving = false;
+  const saveUserName = async () => {
+    if (userNameSaving) return;
+    const next = Array.from(
+      userNameInput.value
+        .replace(/\p{Cf}/gu, '')
+        .replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Zs}]+/gu, ' ')
+        .trim(),
+    )
+      .slice(0, 30)
+      .join('');
+    userNameInput.value = next;
+    if (next === (S.userName || '')) return;
+    userNameSaving = true;
+    try {
+      const res = await api('POST', '/api/user-name', { name: next });
+      setUserName(res.userName || '');
+      toast(res.userName ? tr('已保存称呼：{name}', { name: res.userName }) : tr('已恢复默认称呼'));
+    } catch (err) {
+      userNameInput.value = S.userName || '';
+      toast(err.message);
+    } finally {
+      userNameSaving = false;
+    }
+  };
+  userNameInput.onchange = saveUserName;
+  userNameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      userNameInput.blur();
+    }
+  });
   $('#notify-switch').checked = notifyOn();
   $('#notify-switch').onchange = (e) => {
     storeSet('clawchat.notify', e.target.checked ? 'on' : 'off');

@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { Store, ROOM_DEFAULTS, DATA_DIR, saveConfig, readConfig, recovered } from './lib/store.js';
+import { Store, ROOM_DEFAULTS, DATA_DIR, saveConfig, readConfig, cleanUserName, recovered } from './lib/store.js';
 import { Hub, dmRoom, EFFORT_ORDER } from './lib/hub.js';
 import { AGENTS, runAgent, IS_WIN, setupPath, detectEngines, probeModel, updateEngine, deepseekModels, providerModelsFor, sessionUsage, addExtraMember, removeExtraMember, ensureExtraMember, installEngine, INSTALLERS, loginEngine, LOGINS, readCodexRateLimits, readGrokRateLimits, readGeminiRateLimits } from './lib/agents.js';
 import { PROVIDERS, providerKey, validApiBase, ensureApiBridge } from './lib/providers.js';
@@ -17,7 +17,6 @@ import { squareIcon } from './lib/icon-fix.js';
 import { setupJoint } from './lib/joint-server.js';
 import { getUsage, onUsageChange, seedCodexUsage } from './lib/usage.js';
 import { agyShown } from './lib/antigravity.js';
-import { codexPet } from './lib/codex-pet.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -921,9 +920,19 @@ async function api(req, res, url, access = 'local') {
       projectsDir: PROJECTS_DIR,
       platform: process.platform,
       inApp: process.env.CLAWCHAT_APP === '1',
+      userName: cleanUserName(readConfig().userName),
       restartPending: pendingRestart,
       updateRollback, // 上次升级后新版本没能启动，已经退回原来的版本：{ from, to, fromVersion, toVersion }
     });
+  }
+  if (method === 'POST' && parts[0] === 'user-name') {
+    const body = await readBody(req);
+    const userName = cleanUserName(body.name);
+    if (cleanUserName(readConfig().userName) !== userName) {
+      saveConfig({ userName });
+      hub.emit('event', { type: 'user-name', userName });
+    }
+    return send(res, 200, { userName });
   }
   if (method === 'POST' && parts[0] === 'lang') {
     // 前端告诉服务端现在界面是什么语言：群里的提示、AI 的回复语言都跟着它
@@ -977,16 +986,6 @@ async function api(req, res, url, access = 'local') {
       ]).catch(() => {});
     }
     return send(res, 200, getUsage());
-  }
-  // 像素伙伴里 ChatGPT 的形象：从本机 ChatGPT.app 里只读取出 Codex 桌宠图（不进仓库）。只给电脑本机用，手机上本来就不显示小人
-  if (parts[0] === 'companions' && parts[1] === 'codex-pet' && !parts[2] && method === 'GET') {
-    if (access !== 'local') return send(res, 403, { error: 'forbidden' });
-    const pet = await codexPet();
-    if (!pet) return send(res, 404, { error: 'not found' });
-    let buf;
-    try { buf = fs.readFileSync(pet.file); } catch { return send(res, 404, { error: 'not found' }); }
-    res.writeHead(200, { 'content-type': pet.type, 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff' });
-    return res.end(buf);
   }
   // 手机远程访问（Tailscale）：看状态、开关。打开只能在电脑上点（手机这时还连不进来）
   if (parts[0] === 'remote' && !parts[1]) {
@@ -1675,6 +1674,12 @@ ensureApiBridge().catch((err) => console.error('[clawchat] API 转接器没能�
 server.listen(PORT, HOST, () => {
   console.log(`[clawchat] 已启动：http://${HOST}:${PORT}  数据目录：${DATA_DIR}`);
   initRemote(PORT);
+  // 0.7.97 从本机 ChatGPT.app 取出的 Codex 桌宠缓存，现在不用了：删掉（没有、清不掉都跳过；目录空了一起删）
+  const petDir = path.join(DATA_DIR, 'companions');
+  for (const f of ['codex-pet.png', 'codex-pet.webp', 'codex-pet.json']) {
+    try { fs.rmSync(path.join(petDir, f), { force: true }); } catch {} // 清不掉（比如同名的是个目录、没有权限）就跳过，不能让启动失败
+  }
+  try { fs.rmdirSync(petDir); } catch {}
   // 用量一变就推给网页；启动时先从最近的 Codex 会话里读一次 ChatGPT 的余量
   onUsageChange((usage) => hub.emit('event', { type: 'usage', usage }));
   seedCodexUsage();

@@ -2417,3 +2417,45 @@ test('新建的群默认关掉「AI 自己换档」：每轮不附选档说明�
   assert.doesNotMatch(calls[0].prompt, /选档：/);
   assert.equal(calls[0].room.models.claude, '');
 });
+
+test('会话上下文用到 70%、85% 时各提醒一次换新会话，带按钮；同一档不重复提醒，换了会话重新算', async () => {
+  const store = new Store();
+  let used = 50;
+  const { run } = fakeRunner(() => '好');
+  const hub = new Hub(store, { run, imageBytes: async () => 0, usage: async () => ({ used, window: 100 }) });
+  const room = newRoom(store, { members: ['claude'] });
+  const notes = () => store.getMessages(room.id).filter((m) => m.from === 'system' && /上下文/.test(m.text));
+  hub.postUserMessage(room.id, '一');
+  await settle(hub); await tick();
+  assert.equal(notes().length, 0);
+  used = 72;
+  hub.postUserMessage(room.id, '二');
+  await settle(hub); await tick();
+  assert.equal(notes().length, 1);
+  assert.match(notes()[0].text, /72%/);
+  assert.deepEqual(notes()[0].action, { type: 'fresh', agent: 'claude' });
+  hub.postUserMessage(room.id, '三');
+  await settle(hub); await tick();
+  assert.equal(notes().length, 1, '同一档不重复');
+  used = 90;
+  hub.postUserMessage(room.id, '四');
+  await settle(hub); await tick();
+  assert.equal(notes().length, 2);
+  assert.match(notes()[1].text, /现在就给它换个新会话/);
+});
+
+test('查会话用量期间换了新会话：旧会话的「该换了」提醒作废', async () => {
+  const store = new Store();
+  let release;
+  const gate = new Promise((r) => (release = r));
+  const { run } = fakeRunner(() => '好');
+  const hub = new Hub(store, { run, imageBytes: async () => 0, usage: async () => { await gate; return { used: 90, window: 100 }; } });
+  const room = newRoom(store, { members: ['claude'] });
+  hub.postUserMessage(room.id, '干活');
+  await settle(hub);
+  // 用量还没查完，老板换了新会话
+  store.getState(room.id).sessions.claude = null;
+  release();
+  await tick(); await tick();
+  assert.equal(store.getMessages(room.id).filter((m) => m.from === 'system' && /上下文/.test(m.text)).length, 0);
+});
