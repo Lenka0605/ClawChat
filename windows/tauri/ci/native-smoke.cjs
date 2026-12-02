@@ -64,8 +64,15 @@ let page;
   fs.writeFileSync(evidence+'/native-smoke.json',JSON.stringify(report,null,2));
   console.log(JSON.stringify(report,null,2));
 })().catch(async error=>{
-  const targets = await cdp.targets().catch(()=>[]);
+  let targets = [];
+  let cdpError = '';
+  try { targets = await cdp.targets(); } catch (e) { cdpError = String(e && e.stack || e); }
   fs.writeFileSync(evidence+'/targets.json',JSON.stringify(targets,null,2));
+  let diag = { error: String(error && error.stack || error), cdpError, shellRunning: false, ports: '', processes: '' };
+  try { diag.shellRunning = exists(); } catch {}
+  try { diag.ports = ps("Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -in 7317,9944 } | Select-Object LocalAddress,LocalPort,OwningProcess | ConvertTo-Json -Compress"); } catch {}
+  try { diag.processes = ps("Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match 'clawchat|msedgewebview2|node' } | Select-Object Id,ProcessName,MainWindowHandle | ConvertTo-Json -Compress"); } catch {}
+  fs.writeFileSync(evidence+'/diag.json',JSON.stringify(diag,null,2));
   if(!page&&targets[0]?.webSocketDebuggerUrl) page=await cdp.connect(targets[0]).catch(()=>undefined);
   if(page) { await page.screenshot(evidence+'/failure.png').catch(()=>{}); fs.writeFileSync(evidence+'/page-error.txt',String(await page.evaluate(()=>document.body?.innerText).catch(()=>''))); }
   console.error(error); process.exitCode=1;
