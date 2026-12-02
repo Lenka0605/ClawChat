@@ -94,7 +94,8 @@ jobs:
           $exes = Get-ChildItem windows/tauri/src-tauri/target/release/bundle/nsis/*.exe
           if (-not $exes) { throw '找不到生成的 NSIS 安装包' }
           foreach ($f in $exes) { Copy-Item $f.FullName $out -Force }
-          Get-ChildItem "$out/*.exe" | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content "$out/SHA256SUMS.txt" -Encoding utf8
+          $lines = Get-ChildItem "$out/*.exe" | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
+          [IO.File]::WriteAllText((Join-Path (Resolve-Path $out) 'SHA256SUMS.txt'), (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
           Copy-Item windows/tauri/README.md $out -Force
       - uses: actions/upload-artifact@v4
         with:
