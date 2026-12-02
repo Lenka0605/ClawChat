@@ -1,0 +1,163 @@
+name: Windows Tauri
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['win-v*']
+    paths: ['windows/tauri/**', '.github/workflows/windows-tauri.yml']
+  pull_request:
+    paths: ['windows/tauri/**', '.github/workflows/windows-tauri.yml']
+permissions:
+  contents: read
+concurrency:
+  group: windows-tauri-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/win-v') }}
+jobs:
+  regression:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 原有全量回归（假引擎脚本当前支持的平台）
+        shell: bash
+        run: npm test 2>&1 | tee npm-test.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regression-log
+          path: npm-test.log
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: windows/tauri/package-lock.json
+      - name: 后台管家和桥接测试（不调用真 AI）
+        working-directory: windows/tauri
+        run: npm test
+      - name: 安装构建工具
+        working-directory: windows/tauri
+        run: npm ci
+      - name: 安装稳定 Rust 工具链
+        run: rustup toolchain install stable --profile minimal
+      - name: 选择稳定 Rust 工具链
+        run: rustup default stable
+      - uses: actions/cache/restore@v4
+        id: rust-cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            windows/tauri/src-tauri/target
+          restore-keys: windows-tauri-
+          key: windows-tauri-${{ hashFiles('windows/tauri/src-tauri/Cargo.toml', 'windows/tauri/src-tauri/Cargo.lock') }}
+      - name: Rust 编译与单元检查
+        run: cargo test --locked --manifest-path windows/tauri/src-tauri/Cargo.toml
+      - name: 生成 Windows 安装包
+        working-directory: windows/tauri
+        run: npm run build -- --ci -- --locked
+      - name: 缓存已编译结果（试装失败也不必重编全部依赖）
+        uses: actions/cache/save@v4
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            windows/tauri/src-tauri/target
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+      - name: 试装并验证原生窗口、通知、托盘隐藏与重启
+        working-directory: windows/tauri
+        shell: pwsh
+        run: ./ci/smoke.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-native-smoke
+          if-no-files-found: ignore
+          path: windows/tauri/ci-evidence/
+      - name: 整理安装包与校验值
+        shell: pwsh
+        run: |
+          $out = 'windows/tauri/dist-release'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $exes = Get-ChildItem windows/tauri/src-tauri/target/release/bundle/nsis/*.exe
+          if (-not $exes) { throw '找不到生成的 NSIS 安装包' }
+          foreach ($f in $exes) { Copy-Item $f.FullName $out -Force }
+          $lines = Get-ChildItem "$out/*.exe" | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
+          [IO.File]::WriteAllText((Join-Path (Resolve-Path $out) 'SHA256SUMS.txt'), (($lines -join "`n") + "`n"), [Text.UTF8Encoding]::new($false))
+          Copy-Item windows/tauri/README.md $out -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClawChat-Windows-x64
+          retention-days: 14
+          if-no-files-found: error
+          path: windows/tauri/dist-release/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tauri-rust-lock
+          if-no-files-found: ignore
+          path: windows/tauri/src-tauri/Cargo.lock
+  release:
+    needs: [regression, windows]
+    if: startsWith(github.ref, 'refs/tags/win-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 核对标签版本号与 tauri.conf.json 一致
+        shell: bash
+        run: |
+          CONF_VER=$(node -e "console.log(JSON.parse(require('fs').readFileSync('windows/tauri/src-tauri/tauri.conf.json','utf8')).version)")
+          TAG_VER="${GITHUB_REF_NAME#win-v}"
+          if [ "$CONF_VER" != "$TAG_VER" ]; then
+            echo "标签版本 ($TAG_VER) 与 tauri.conf.json 版本 ($CONF_VER) 不一致" >&2
+            exit 1
+          fi
+          echo "VERSION=$CONF_VER" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: ClawChat-Windows-x64
+          path: release-assets
+      - name: 发布 Windows 客户端 Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          shopt -s nullglob
+          ASSETS=(release-assets/*.exe release-assets/SHA256SUMS.txt)
+          if [ "${#ASSETS[@]}" -lt 2 ]; then
+            echo "缺少安装包或校验值文件" >&2
+            ls -la release-assets
+            exit 1
+          fi
+          (cd release-assets && sha256sum -c SHA256SUMS.txt)
+          NOTES=$(cat <<'EOF'
+          ClawChat Windows 原生桌面客户端（可选原生窗口，支持系统托盘与原生通知）。
+
+          ### 安装说明
+          1. 请先按主仓库的 `Install-Windows.cmd` 装好 ClawChat、Node.js 22+ 和 Git。
+          2. 下载下方的 `.exe` 安装包并运行（未做商业代码签名，若弹出 Windows SmartScreen 点「更多信息 → 仍要运行」）。
+          3. 首次打开请选择之前安装的 ClawChat 文件夹。聊天记录与 AI 记忆共用 `~/.clawchat`，日常聊天版本照旧在「设置 → 软件更新」里一键升级。
+          4. 若此前装过测试「小样」，请先在「应用和功能」中卸载 `ClawChat Windows Prototype` 再安装本正式版，原有记录和记忆不会丢失。
+          EOF
+          )
+          gh release create "$GITHUB_REF_NAME" "${ASSETS[@]}" \
+            --verify-tag \
+            --title "ClawChat Windows v${VERSION}" \
+            --notes "$NOTES"

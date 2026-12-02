@@ -64,6 +64,10 @@ const S = {
   folders: [], // 侧栏的收纳组：[{ id, name }]，群对象上的 folder 字段记它在哪个组
   defaults: {},
   projectsDir: '',
+  platform: '',
+  shell: '',
+  remote: false,
+  winShellBusy: false,
   userName: '',
   editing: null,
 };
@@ -3686,6 +3690,10 @@ function applyState(st) {
   S.engines = st.engines || {};
   S.usage = st.usage || {};
   S.projectsDir = st.projectsDir || '';
+  S.platform = st.platform || '';
+  S.shell = st.shell || '';
+  S.remote = !!st.remote;
+  renderWinShellBox();
   setUserName(st.userName || '', false);
   S.queued = st.queued || [];
   setRuns(st.runs || []);
@@ -4297,6 +4305,9 @@ function handleEvent(ev) {
       break;
     case 'user-name':
       setUserName(ev.userName || '');
+      break;
+    case 'win-shell-progress':
+      renderWinShellProgress(ev);
       break;
     case 'engines':
       S.engines = ev.engines || {};
@@ -5906,6 +5917,10 @@ async function openSettings(tab = 'general') {
   try {
     const info = await api('GET', '/api/app');
     S.app = info;
+    if (info.platform) S.platform = info.platform;
+    if (info.shell !== undefined) S.shell = info.shell || '';
+    if (info.remote !== undefined) S.remote = !!info.remote;
+    renderWinShellBox();
     const tilde = (p) => (IS_WIN ? String(p || '') : String(p || '').replace(/^\/Users\/[^/]+/, '~')); // 像访达一样把个人目录写成 ~
     $('#set-data-dir').textContent = tilde(info.dataDir);
     $('#set-data-dir').title = info.dataDir;
@@ -6142,6 +6157,86 @@ async function doUpdate() {
   } finally {
     btn.disabled = false;
     btn.textContent = tr('立即升级');
+  }
+}
+
+// 只在 Windows 本机、且当前不是原生窗口打开时，才显示「安装原生窗口」按钮
+function renderWinShellBox() {
+  const sec = $('#win-shell-section');
+  if (!sec) return;
+  sec.hidden = !(S.platform === 'win32' && S.shell !== 'tauri' && !window.__clawchatShell && !S.remote);
+}
+
+function fmtSizeMb(bytes) {
+  return `${(Number(bytes || 0) / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function renderWinShellProgress(ev) {
+  const box = $('#win-shell-progress');
+  const fill = $('#win-shell-bar-fill');
+  const text = $('#win-shell-status');
+  if (!box || !fill || !text) return;
+  box.hidden = false;
+  text.classList.remove('error');
+  const ver = ev.version ? `v${ev.version}` : '';
+  if (ev.phase === 'checking' || ev.phase === 'verifying-meta') {
+    fill.style.width = '10%';
+    text.textContent = tr('正在从 GitHub 查找最新安装包…');
+  } else if (ev.phase === 'downloading') {
+    const pct = typeof ev.percent === 'number' ? ev.percent : 25;
+    fill.style.width = `${Math.max(10, Math.min(95, pct))}%`;
+    text.textContent = ev.total
+      ? tr('正在下载 {ver}（{pct}%，{loaded} / {total}）…', { ver, pct, loaded: fmtSizeMb(ev.loaded), total: fmtSizeMb(ev.total) })
+      : tr('正在下载 {ver}（{loaded}）…', { ver, loaded: fmtSizeMb(ev.loaded) });
+  } else if (ev.phase === 'verifying') {
+    fill.style.width = '98%';
+    text.textContent = tr('正在校验安装包完整性…');
+  } else if (ev.phase === 'launching') {
+    fill.style.width = '100%';
+    text.textContent = tr('校验通过，正在打开安装程序…');
+  } else if (ev.phase === 'done') {
+    fill.style.width = '100%';
+    text.textContent = tr('安装向导已打开。装好后用桌面或开始菜单里的 ClawChat 打开，原来的浏览器窗口可以关掉');
+  }
+}
+
+async function installWinShell() {
+  if (S.winShellBusy) return;
+  const ok = await askConfirm({
+    title: tr('安装 Windows 原生窗口'),
+    text: tr('将从 GitHub 下载最新的 Windows 原生窗口安装包并自动打开。安装时 Windows 可能会提示安全拦截，点「更多信息 → 仍要运行」即可，原有聊天记录和记忆不受影响。'),
+    ok: tr('下载并安装'),
+  });
+  if (!ok) return;
+  const btn = $('#btn-install-win-shell');
+  const box = $('#win-shell-progress');
+  const fill = $('#win-shell-bar-fill');
+  const text = $('#win-shell-status');
+  S.winShellBusy = true;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = tr('正在下载…');
+  }
+  renderWinShellProgress({ phase: 'checking' });
+  try {
+    const res = await api('POST', '/api/app/install-win-shell');
+    if (!res.ok) throw new Error(res.error || tr('安装原生窗口失败'));
+    renderWinShellProgress({ phase: 'done', version: res.version });
+    toast(tr('安装向导已打开。装好后用桌面或开始菜单里的 ClawChat 打开，原来的浏览器窗口可以关掉'), 8000);
+  } catch (err) {
+    if (box) box.hidden = false;
+    if (fill) fill.style.width = '0%';
+    if (text) {
+      text.classList.add('error');
+      text.textContent = err.message;
+    }
+    toast(err.message, 6000);
+  } finally {
+    S.winShellBusy = false;
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = tr('安装原生窗口');
+    }
   }
 }
 
@@ -7494,6 +7589,7 @@ function bind() {
   document.querySelectorAll('#settings-tabs [data-tab]').forEach((b) => (b.onclick = () => openSettings(b.dataset.tab)));
   $('#btn-check-update').onclick = () => checkForUpdate(true);
   $('#btn-do-update').onclick = doUpdate;
+  $('#btn-install-win-shell').onclick = installWinShell;
   $('#btn-open-data').onclick = () => api('POST', '/api/app/open-data').catch((err) => toast(err.message));
   for (const id of KEY_TARGETS) {
     $(`#btn-${id}-save`).onclick = () => saveProviderKey(id);

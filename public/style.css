@@ -2235,3 +2235,10 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
   box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.35), inset 0 0 0 0.5px rgba(255, 255, 255, 0.18), 0 4px 18px rgba(0, 0, 0, 0.3);
 }
 #lightbox .lb-save:active { transform: scale(0.96); }
+/* Windows 原生窗口安装包下载进度 */
+.win-shell-progress { padding: 8px 0 6px; border-top: 0.5px solid var(--line); display: grid; gap: 6px; }
+.win-shell-progress[hidden] { display: none; }
+.win-shell-bar { height: 4px; border-radius: 999px; background: var(--line); overflow: hidden; }
+.win-shell-bar > span { display: block; height: 100%; width: 0%; border-radius: 999px; background: var(--accent); transition: width 0.2s ease; }
+.win-shell-text { font-size: 11.5px; color: var(--muted); }
+.win-shell-text.error { color: var(--danger); }

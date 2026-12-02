@@ -1,0 +1,1 @@
+{"identifier":"chat","description":"聊天首页只能发通知；沙盒网页和其他地址没有原生能力","local":false,"windows":["main"],"remote":{"urls":["http://127.0.0.1:7317/"]},"permissions":["allow-native-message"]}
