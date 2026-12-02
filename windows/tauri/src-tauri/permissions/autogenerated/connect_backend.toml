@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-connect-backend"
+description = "Enables the connect_backend command without any pre-configured scope."
+commands.allow = ["connect_backend"]
+
+[[permission]]
+identifier = "deny-connect-backend"
+description = "Denies the connect_backend command without any pre-configured scope."
+commands.deny = ["connect_backend"]

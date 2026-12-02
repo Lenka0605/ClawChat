@@ -1,0 +1,1 @@
+{"identifier":"bootstrap","description":"只让随安装包提供的启动页选择程序目录并启动后台","local":true,"windows":["main"],"permissions":["allow-choose-root","allow-choose-node","allow-connect-backend","core:event:allow-listen","core:event:allow-unlisten"]}

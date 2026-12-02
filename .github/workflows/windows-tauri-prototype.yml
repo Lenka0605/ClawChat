@@ -1,0 +1,69 @@
+name: Windows Tauri prototype
+on:
+  workflow_dispatch:
+  push:
+    branches: [gpt/windows-tauri]
+    paths: ['windows/tauri/**', '.github/workflows/windows-tauri-prototype.yml']
+  pull_request:
+    paths: ['windows/tauri/**', '.github/workflows/windows-tauri-prototype.yml']
+permissions:
+  contents: read
+concurrency:
+  group: tauri-prototype-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: windows/tauri/package-lock.json
+      - name: 原有功能回归
+        run: npm test
+      - name: 后台管家和桥接测试（不调用真 AI）
+        working-directory: windows/tauri
+        run: npm test
+      - name: 安装构建工具
+        working-directory: windows/tauri
+        run: npm ci
+      - name: 安装稳定 Rust 工具链
+        run: rustup toolchain install stable --profile minimal
+      - name: 选择稳定 Rust 工具链
+        run: rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            windows/tauri/src-tauri/target
+          key: windows-tauri-${{ hashFiles('windows/tauri/src-tauri/Cargo.toml', 'windows/tauri/src-tauri/Cargo.lock') }}
+      - name: Rust 编译与单元检查
+        run: cargo test --locked --manifest-path windows/tauri/src-tauri/Cargo.toml
+      - name: 生成 Windows 测试安装包（不发布 Release）
+        working-directory: windows/tauri
+        run: npm run build -- --ci -- --locked
+      - name: 安装包校验值
+        shell: pwsh
+        run: |
+          Get-ChildItem windows/tauri/src-tauri/target/release/bundle/nsis/*.exe | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content windows/tauri/SHA256SUMS.txt -Encoding utf8
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClawChat-Windows-Tauri-prototype-x64
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            windows/tauri/src-tauri/target/release/bundle/nsis/*.exe
+            windows/tauri/SHA256SUMS.txt
+            windows/tauri/README.md
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tauri-rust-lock
+          if-no-files-found: ignore
+          path: windows/tauri/src-tauri/Cargo.lock
