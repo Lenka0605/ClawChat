@@ -315,3 +315,8 @@ npm run app     # 重新生成 ClawChat.app
 - `windows/`：Windows 的安装脚本（`install.ps1`，由根目录的 `Install-Windows.cmd` 启动）、启动器（`launch.js`：起后台服务、用 Edge 应用模式开窗口）和图标。`install.ps1` 要存成带 BOM 的 UTF-8，`ClawChat.vbs` 要存成 UTF-16，不然中文会乱码
 
 移动这个项目文件夹之后，要重新运行一次 `npm run app`，因为应用里记录的是项目的绝对路径。
+
+## 许可
+
+ClawChat 使用 [PolyForm Noncommercial 1.0.0](LICENSE) 许可：**可以免费使用、修改、分享给别人，但不能拿去卖钱或做商业用途**。个人学习、自己用、公益和研究机构使用都没问题；想商用请先联系作者。转发或改版时，要连同 `LICENSE` 文件和里面的「Required Notice」一起保留。
+
