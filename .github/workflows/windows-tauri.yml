@@ -86,19 +86,22 @@ jobs:
           name: windows-native-smoke
           if-no-files-found: ignore
           path: windows/tauri/ci-evidence/
-      - name: 安装包校验值
+      - name: 整理安装包与校验值
         shell: pwsh
         run: |
-          Get-ChildItem windows/tauri/src-tauri/target/release/bundle/nsis/*.exe | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content windows/tauri/SHA256SUMS.txt -Encoding utf8
+          $out = 'windows/tauri/dist-release'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $exes = Get-ChildItem windows/tauri/src-tauri/target/release/bundle/nsis/*.exe
+          if (-not $exes) { throw '找不到生成的 NSIS 安装包' }
+          foreach ($f in $exes) { Copy-Item $f.FullName $out -Force }
+          Get-ChildItem "$out/*.exe" | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content "$out/SHA256SUMS.txt" -Encoding utf8
+          Copy-Item windows/tauri/README.md $out -Force
       - uses: actions/upload-artifact@v4
         with:
           name: ClawChat-Windows-x64
           retention-days: 14
           if-no-files-found: error
-          path: |
-            windows/tauri/src-tauri/target/release/bundle/nsis/*.exe
-            windows/tauri/SHA256SUMS.txt
-            windows/tauri/README.md
+          path: windows/tauri/dist-release/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -142,6 +145,7 @@ jobs:
             ls -la release-assets
             exit 1
           fi
+          (cd release-assets && sha256sum -c SHA256SUMS.txt)
           NOTES=$(cat <<'EOF'
           ClawChat Windows 原生桌面客户端（可选原生窗口，支持系统托盘与原生通知）。
 
