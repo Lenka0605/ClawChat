@@ -12,7 +12,26 @@ concurrency:
   group: tauri-prototype-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  regression:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 原有全量回归（假引擎脚本当前支持的平台）
+        shell: bash
+        run: npm test 2>&1 | tee npm-test.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: regression-log
+          path: npm-test.log
   windows:
+    needs: regression
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
@@ -24,8 +43,6 @@ jobs:
           node-version: '22'
           cache: npm
           cache-dependency-path: windows/tauri/package-lock.json
-      - name: 原有功能回归
-        run: npm test
       - name: 后台管家和桥接测试（不调用真 AI）
         working-directory: windows/tauri
         run: npm test
@@ -48,6 +65,16 @@ jobs:
       - name: 生成 Windows 测试安装包（不发布 Release）
         working-directory: windows/tauri
         run: npm run build -- --ci -- --locked
+      - name: 试装并验证原生窗口、通知、托盘隐藏与重启
+        working-directory: windows/tauri
+        shell: pwsh
+        run: ./ci/smoke.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-native-smoke
+          if-no-files-found: ignore
+          path: windows/tauri/ci-evidence/
       - name: 安装包校验值
         shell: pwsh
         run: |

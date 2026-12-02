@@ -29,7 +29,9 @@ npm test
 npm run build
 ```
 
-GitHub Actions 自动在 Windows 上编译并生成 NSIS `.exe`，只保留为 Actions 产物，不发布 Release。源代码在线升级和外壳升级分开：聊天里的“软件更新”照常更新原程序；小样外壳变动时另装测试安装包。
+GitHub Actions 先在 Mac runner 跑原有全量回归，再在 Windows 跑小样专项、编译、试装、原生窗口/通知调用/隐藏恢复/后台重启检查，生成 NSIS `.exe`。只保留为 Actions 产物，不发布 Release。
+
+原有全量测试的一部分假引擎脚本和路径断言依赖 Unix，第一轮直接在 Windows 跑时失败，日志保留在对应 Actions 记录；本小样没有把这些失败当成通过。Windows 的聊天、图片、升级等完整业务流程仍需按下方清单人工验收。源代码在线升级和外壳升级分开：聊天里的“软件更新”照常更新原程序；小样外壳变动时另装测试安装包。
 
 日志仍在 `~/.clawchat/server.log`，外壳启动日志在 `~/.clawchat/tauri-shell.log`。外壳自己的程序目录选择保存在 Windows 应用配置目录 `com.clawchat.windows-prototype/settings.json`。
 
