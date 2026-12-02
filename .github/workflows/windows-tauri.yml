@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/win-v') }}
 jobs:
   regression:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -32,7 +32,6 @@ jobs:
           name: regression-log
           path: npm-test.log
   windows:
-    needs: regression
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
@@ -107,7 +106,7 @@ jobs:
           if-no-files-found: ignore
           path: windows/tauri/src-tauri/Cargo.lock
   release:
-    needs: windows
+    needs: [regression, windows]
     if: startsWith(github.ref, 'refs/tags/win-v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
