@@ -2019,7 +2019,7 @@ test('换档：AI 回 [换档 …] 不发到群里，同一个会话按新档重
   const store = new Store();
   const { run, calls } = fakeRunner((agent, prompt, n) => (n === 1 ? '[换档 opus xhigh] 要改核心代码' : '做完了'));
   const hub = new Hub(store, { run, tiers: fakeTiers });
-  const room = newRoom(store, { members: ['claude'], efforts: { claude: 'medium' } });
+  const room = newRoom(store, { members: ['claude'], efforts: { claude: 'medium' }, autoSwitch: { mode: 'auto' } });
   hub.postUserMessage(room.id, '改一下核心');
   await settle(hub);
   assert.match(calls[0].prompt, /选档：你现在用的是 Sonnet·中/);
@@ -2048,7 +2048,7 @@ test('换档：回复最后一行写 [换档 …]，这一轮照常发出去（�
   const store = new Store();
   const { run, calls } = fakeRunner((agent, prompt, n) => (n === 1 ? '难活做完了\n[换档 sonnet low]' : '好'));
   const hub = new Hub(store, { run, tiers: fakeTiers });
-  const room = newRoom(store, { members: ['claude'], models: { claude: 'opus' }, efforts: { claude: 'high' } });
+  const room = newRoom(store, { members: ['claude'], models: { claude: 'opus' }, efforts: { claude: 'high' }, autoSwitch: { mode: 'auto' } });
   hub.postUserMessage(room.id, '干活');
   await settle(hub);
   assert.equal(calls.length, 1, '不重开');
@@ -2141,7 +2141,7 @@ test('换档：同事私下找它的那一轮换档，提示只放在它的私�
   const store = new Store();
   const { run } = fakeRunner((agent, prompt, n) => (agent === 'gpt' ? '<私聊 Claude>帮我看下核心</私聊>' : n === 2 ? '[换档 opus high] 要看 sk-秘密 那段' : '看完了'));
   const hub = new Hub(store, { run, tiers: fakeTiers });
-  const room = newRoom(store, { members: ['claude', 'gpt'] });
+  const room = newRoom(store, { members: ['claude', 'gpt'], autoSwitch: { mode: 'auto' } });
   hub.postUserMessage(room.id, '@ChatGPT 干活');
   await settle(hub);
   const note = store.getMessages(room.id).find((m) => m.from === 'system' && /换成 Opus/.test(m.text));
@@ -2403,4 +2403,17 @@ test('换档关掉以后：AI 还写 [换档 …]，这一行不发到群里，�
   assert.equal(calls.length, 2, '没有重开');
   assert.match(calls[0].prompt, /已经关掉了「自己选模型和思考强度」/);
   assert.equal(calls[1].room.models.claude, '');
+});
+
+test('新建的群默认关掉「AI 自己换档」：每轮不附选档说明，AI 写了 [换档 …] 也不换', async () => {
+  const store = new Store();
+  const { run, calls } = fakeRunner(() => '[换档 opus high] 开始');
+  const hub = new Hub(store, { run, tiers: fakeTiers });
+  const room = newRoom(store, { members: ['claude'] });
+  assert.equal(store.getRoom(room.id).autoSwitch.mode, 'off');
+  hub.postUserMessage(room.id, '干活');
+  await settle(hub);
+  assert.equal(calls.length, 1);
+  assert.doesNotMatch(calls[0].prompt, /选档：/);
+  assert.equal(calls[0].room.models.claude, '');
 });
