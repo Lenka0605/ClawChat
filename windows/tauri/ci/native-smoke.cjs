@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const { execFileSync, spawn } = require('node:child_process');
-const { chromium } = require('playwright-core');
+const cdp = require('./cdp.cjs');
 const pid = process.env.TAURI_SMOKE_PID;
 if (!/^\d+$/.test(pid || '')) throw Error('缺少本次启动的进程编号');
 const base = 'http://127.0.0.1:7317';
@@ -14,11 +14,17 @@ const processExists = (id) => ps(`$p=Get-Process -Id ${id} -ErrorAction Silently
 const exists = () => processExists(pid);
 const backendPid = () => ps("Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object LocalPort -eq 7317 | Select-Object -ExpandProperty OwningProcess -Unique");
 const user32 = `Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public class TraySmoke { [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint msg, IntPtr w, IntPtr l); }';`;
-let browser, page;
+let page;
 (async () => {
-  browser = await until(async () => chromium.connectOverCDP('http://127.0.0.1:9944', { timeout: 1500 }));
-  page = await until(() => browser.contexts().flatMap(c=>c.pages()).find(p=>p.url().startsWith(base)));
-  await page.waitForSelector('#input', { state: 'attached', timeout: 60000 });
+  const homeTarget = t => {
+    try { const url=new URL(t.url); return ['page','webview','other'].includes(t.type)&&url.origin===base&&url.pathname==='/'&&t.webSocketDebuggerUrl; }
+    catch { return false; }
+  };
+  const target = await until(async () => (await cdp.targets()).find(homeTarget));
+  console.log('已连接原生窗口页面：', JSON.stringify(target));
+  page = await cdp.connect(target);
+  await until(()=>page.evaluate(()=>!!document.querySelector('#input')));
+  assert.equal(await page.evaluate(()=>typeof window.webkit?.messageHandlers?.clawchat?.postMessage),'function');
   const report = { nativeWindowLoaded: true, fixture: 'GitHub Windows runner, no AI message sent' };
   const notification = await page.evaluate(async () => {
     await window.__TAURI__.core.invoke('native_message', { message: { type: 'notify', title: 'ClawChat Windows 小样', body: 'CI 原生通知通道检查' } });
@@ -49,18 +55,18 @@ let browser, page;
   const newBackend = await until(()=>{ const current=backendPid(); return /^\d+$/.test(current)&&current!==oldBackend&&!processExists(oldBackend)?current:false; });
   await until(async()=>{const r=await fetch(base+'/api/health',{signal:AbortSignal.timeout(1000)});return r.ok&&(await r.json()).ok});
   assert.ok(exists());
-  await until(()=>page.url().startsWith(base));
-  await page.waitForSelector('#input',{state:'attached',timeout:60000});
+  await until(()=>page.evaluate(()=>location.origin==='http://127.0.0.1:7317'&&!!document.querySelector('#input')));
   report.backendRestartKeepsShell = true;
-  await page.screenshot({path:evidence+'/native-window.png'});
+  await page.screenshot(evidence+'/native-window.png');
   await fetch(base+'/api/app/quit',{method:'POST',headers:{'X-ClawChat':'1'}});
   await until(()=>!exists()&&!processExists(newBackend)&&backendPid()==='',30000);
   report.quitClosesShellAndBackend = true;
   fs.writeFileSync(evidence+'/native-smoke.json',JSON.stringify(report,null,2));
   console.log(JSON.stringify(report,null,2));
 })().catch(async error=>{
-  page ||= browser?.contexts().flatMap(c=>c.pages())[0];
-  fs.writeFileSync(evidence+'/targets.json',JSON.stringify(browser?.contexts().flatMap(c=>c.pages()).map(p=>p.url())||[],null,2));
-  if(page) { await page.screenshot({path:evidence+'/failure.png'}).catch(()=>{}); fs.writeFileSync(evidence+'/page-error.txt',String(await page.locator('body').innerText().catch(()=>''))); }
+  const targets = await cdp.targets().catch(()=>[]);
+  fs.writeFileSync(evidence+'/targets.json',JSON.stringify(targets,null,2));
+  if(!page&&targets[0]?.webSocketDebuggerUrl) page=await cdp.connect(targets[0]).catch(()=>undefined);
+  if(page) { await page.screenshot(evidence+'/failure.png').catch(()=>{}); fs.writeFileSync(evidence+'/page-error.txt',String(await page.evaluate(()=>document.body?.innerText).catch(()=>''))); }
   console.error(error); process.exitCode=1;
-}).finally(async()=>{ await browser?.close().catch(()=>{}); });
+}).finally(()=>{ page?.close(); });
