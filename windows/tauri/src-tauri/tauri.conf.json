@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "ClawChat Windows Prototype",
-  "version": "0.1.0",
-  "identifier": "com.clawchat.windows-prototype",
+  "productName": "ClawChat",
+  "version": "1.0.0",
+  "identifier": "com.clawchat.desktop",
   "build": {
     "frontendDist": "../ui"
   },

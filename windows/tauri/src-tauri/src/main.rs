@@ -379,7 +379,7 @@ fn main() {
             let menu = Menu::with_items(app, &[&open, &quit])?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
-                .tooltip("ClawChat Windows 小样 / Prototype")
+                .tooltip("ClawChat")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, e| match e.id.as_ref() {
@@ -403,7 +403,7 @@ fn main() {
             let handle = app.handle().clone();
             let links = handle.clone();
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("ClawChat · Windows 小样")
+                .title("ClawChat")
                 .inner_size(1180.0, 780.0)
                 .min_inner_size(760.0, 520.0)
                 .disable_drag_drop_handler()
@@ -437,7 +437,7 @@ fn main() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("ClawChat Windows 小样无法启动");
+        .expect("ClawChat 无法启动");
     app.run(|app, event| {
         if let tauri::RunEvent::ExitRequested { api, .. } = event {
             if !app.state::<Host>().exiting.load(Ordering::SeqCst) {

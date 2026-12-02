@@ -27,7 +27,7 @@
 
 Windows 上和 Mac 的几处不同：
 
-- 窗口是用 Edge 的「应用模式」打开的（没有地址栏，看起来就是一个独立软件），Edge 是 Windows 10 自带的。
+- 默认窗口是用 Edge 的「应用模式」打开的（没有地址栏，看起来就是一个独立软件），Edge 是 Windows 10 自带的。想要原生窗口、系统托盘和原生通知，也可以在用上面的 `Install-Windows.cmd` 装好之后，再从 Releases 下载安装可选的 **ClawChat Windows 原生客户端（`.exe`）**（详见 `windows/tauri/README.md`）。之前装过测试「小样」的，先卸掉小样再装正式版，第一次打开重新选一下 ClawChat 文件夹，聊天记录和 AI 记忆都不会丢。
 - Claude Code 在原生 Windows 上没有沙盒（官方文档写明不支持）。「项目内放手干」时 Claude、DeepSeek、GLM 能改项目文件夹里的文件、跑命令，但命令能不能只动项目文件夹，要靠它们自觉（已经在提示词里交代过）。ChatGPT（Codex）有自己的 Windows 沙盒，ClawChat 会选不需要管理员权限的那种。
 - HEIC 这类图片格式 Windows 转换不了，要先另存成 JPG / PNG；太大的图会先在本地缩小再发。
 

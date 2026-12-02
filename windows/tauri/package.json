@@ -1,1 +1,1 @@
-{"name":"clawchat-windows-prototype","private":true,"version":"0.1.0","scripts":{"build":"tauri build","test":"node --test test/*.test.mjs"},"devDependencies":{"@tauri-apps/cli":"^2.0.0"}}
+{"name":"clawchat-windows","private":true,"version":"1.0.0","scripts":{"build":"tauri build","test":"node --test test/*.test.mjs"},"devDependencies":{"@tauri-apps/cli":"^2.0.0"}}

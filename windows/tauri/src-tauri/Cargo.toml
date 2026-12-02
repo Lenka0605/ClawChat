@@ -1,7 +1,7 @@
 [package]
-name = "clawchat-windows-prototype"
-version = "0.1.0"
-description = "ClawChat Windows Tauri 小样"
+name = "clawchat"
+version = "1.0.0"
+description = "ClawChat Windows 原生桌面客户端"
 authors = ["ClawChat"]
 edition = "2021"
 rust-version = "1.77.2"

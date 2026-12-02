@@ -1,4 +1,4 @@
-// Windows 小样的后台管家：只启动用户选定的 ClawChat，复用原有更新回退和进程树清理。
+// Windows 客户端的后台管家：只启动用户选定的 ClawChat，复用原有更新回退和进程树清理。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

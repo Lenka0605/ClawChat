@@ -477,8 +477,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "clawchat-windows-prototype"
-version = "0.1.0"
+name = "clawchat"
+version = "1.0.0"
 dependencies = [
  "dunce",
  "serde",

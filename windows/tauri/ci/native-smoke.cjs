@@ -9,7 +9,7 @@ const base = 'http://127.0.0.1:7317';
 const evidence = 'ci-evidence';
 fs.mkdirSync(evidence, { recursive: true });
 const ps = (script) => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' }).trim();
-async function until(check, timeout = 60000) { const end = Date.now()+timeout; while (Date.now()<end) { try { const v=await check(); if(v)return v; }catch{} await new Promise(r=>setTimeout(r,250)); } throw Error('Windows 小样检查超时'); }
+async function until(check, timeout = 60000) { const end = Date.now()+timeout; while (Date.now()<end) { try { const v=await check(); if(v)return v; }catch{} await new Promise(r=>setTimeout(r,250)); } throw Error('Windows 客户端检查超时'); }
 const processExists = (id) => ps(`$p=Get-Process -Id ${id} -ErrorAction SilentlyContinue; if ($null -ne $p) { 'yes' } else { 'no' }`) === 'yes';
 const exists = () => processExists(pid);
 const backendPid = () => ps("Get-NetTCPConnection -State Listen -ErrorAction Stop | Where-Object LocalPort -eq 7317 | Select-Object -ExpandProperty OwningProcess -Unique");
@@ -27,7 +27,7 @@ let page;
   assert.equal(await page.evaluate(()=>typeof window.webkit?.messageHandlers?.clawchat?.postMessage),'function');
   const report = { nativeWindowLoaded: true, fixture: 'GitHub Windows runner, no AI message sent' };
   const notification = await page.evaluate(async () => {
-    await window.__TAURI__.core.invoke('native_message', { message: { type: 'notify', title: 'ClawChat Windows 小样', body: 'CI 原生通知通道检查' } });
+    await window.__TAURI__.core.invoke('native_message', { message: { type: 'notify', title: 'ClawChat', body: 'CI 原生通知通道检查' } });
     return true;
   });
   report.nativeNotificationDispatched = notification;

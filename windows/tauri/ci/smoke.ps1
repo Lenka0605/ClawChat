@@ -5,10 +5,10 @@ $install = Join-Path $base 'app'
 $data = Join-Path $base 'data'
 New-Item -ItemType Directory -Force -Path $base, $data, 'ci-evidence' | Out-Null
 $installer = Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe' | Select-Object -First 1
-if (-not $installer) { throw '找不到测试安装包' }
+if (-not $installer) { throw '找不到安装包' }
 $setup = Start-Process -FilePath $installer.FullName -ArgumentList @('/S', "/D=$install") -PassThru -Wait
 if ($setup.ExitCode -ne 0) { throw "安装失败：$($setup.ExitCode)" }
-$exe = Get-ChildItem $install -Filter 'clawchat-windows-prototype.exe' -Recurse | Select-Object -First 1
+$exe = Get-ChildItem $install -Filter 'clawchat.exe' -Recurse | Select-Object -First 1
 if (-not $exe) { throw '安装后找不到程序' }
 $env:CLAWCHAT_HOME = $data
 $env:CLAWCHAT_TAURI_ROOT = $env:GITHUB_WORKSPACE
