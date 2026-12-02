@@ -1,0 +1,24 @@
+/* 像素伙伴：输入框上方右侧一排像素小人（public/companions.js） */
+.companions { display: flex; justify-content: flex-end; align-items: flex-end; gap: 6px; height: 40px; margin: 0 6px 2px 0; pointer-events: none; }
+.companions[hidden] { display: none; }
+.companion {
+  pointer-events: auto; position: relative; width: 40px; height: 40px; padding: 0; border: 0; background: none;
+  cursor: pointer; touch-action: none; border-radius: 10px;
+  transition: transform .18s cubic-bezier(.2, .8, .2, 1), filter .18s ease;
+}
+.companion canvas { display: block; width: 40px; height: 40px; }
+/* 像素图放大时保持方块边，不糊；高清图正常平滑缩小 */
+.companion canvas.pixels { image-rendering: pixelated; image-rendering: crisp-edges; }
+/* 小图标没有逐帧动画：干活时轻轻上下跳，等确认时一明一暗 */
+.companion.static[data-state="working"] canvas { animation: companion-hop .52s ease-in-out infinite alternate; }
+.companion.static[data-state="waiting"] canvas { animation: companion-pulse 1.04s ease-in-out infinite; }
+@keyframes companion-hop { to { transform: translateY(-3px); } }
+@keyframes companion-pulse { 50% { opacity: .55; } }
+.companion:hover { transform: translateY(-2px); }
+.companion:focus-visible { outline: 2px solid var(--accent, #0a84ff); outline-offset: 2px; }
+.companion.dragging { transition: none; z-index: 2; cursor: grabbing; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, .22)); }
+/* 待命时淡一点，干活、等确认时完全亮起来，一眼看出谁在动 */
+.companion[data-state="idle"] { opacity: .78; }
+.companion[data-state="idle"]:hover { opacity: 1; }
+@media (max-width: 600px) { .companions { display: none; } }
+@media (prefers-reduced-motion: reduce) { .companion, .companion:hover { transition: none; transform: none; } .companion canvas { animation: none !important; } }

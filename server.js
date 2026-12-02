@@ -17,6 +17,7 @@ import { squareIcon } from './lib/icon-fix.js';
 import { setupJoint } from './lib/joint-server.js';
 import { getUsage, onUsageChange, seedCodexUsage } from './lib/usage.js';
 import { agyShown } from './lib/antigravity.js';
+import { codexPet } from './lib/codex-pet.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -976,6 +977,16 @@ async function api(req, res, url, access = 'local') {
       ]).catch(() => {});
     }
     return send(res, 200, getUsage());
+  }
+  // 像素伙伴里 ChatGPT 的形象：从本机 ChatGPT.app 里只读取出 Codex 桌宠图（不进仓库）。只给电脑本机用，手机上本来就不显示小人
+  if (parts[0] === 'companions' && parts[1] === 'codex-pet' && !parts[2] && method === 'GET') {
+    if (access !== 'local') return send(res, 403, { error: 'forbidden' });
+    const pet = await codexPet();
+    if (!pet) return send(res, 404, { error: 'not found' });
+    let buf;
+    try { buf = fs.readFileSync(pet.file); } catch { return send(res, 404, { error: 'not found' }); }
+    res.writeHead(200, { 'content-type': pet.type, 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff' });
+    return res.end(buf);
   }
   // 手机远程访问（Tailscale）：看状态、开关。打开只能在电脑上点（手机这时还连不进来）
   if (parts[0] === 'remote' && !parts[1]) {
