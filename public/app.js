@@ -6164,7 +6164,7 @@ async function doUpdate() {
 function renderWinShellBox() {
   const sec = $('#win-shell-section');
   if (!sec) return;
-  sec.hidden = !(S.platform === 'win32' && S.shell !== 'tauri' && !S.remote);
+  sec.hidden = !(S.platform === 'win32' && S.shell !== 'tauri' && !window.__clawchatShell && !S.remote);
 }
 
 function fmtSizeMb(bytes) {
@@ -6196,7 +6196,7 @@ function renderWinShellProgress(ev) {
     text.textContent = tr('校验通过，正在打开安装程序…');
   } else if (ev.phase === 'done') {
     fill.style.width = '100%';
-    text.textContent = tr('已打开安装程序，请按向导完成安装');
+    text.textContent = tr('安装向导已打开。装好后用桌面或开始菜单里的 ClawChat 打开，原来的浏览器窗口可以关掉');
   }
 }
 
@@ -6222,7 +6222,7 @@ async function installWinShell() {
     const res = await api('POST', '/api/app/install-win-shell');
     if (!res.ok) throw new Error(res.error || tr('安装原生窗口失败'));
     renderWinShellProgress({ phase: 'done', version: res.version });
-    toast(tr('已打开安装程序，请按向导完成安装'), 6000);
+    toast(tr('安装向导已打开。装好后用桌面或开始菜单里的 ClawChat 打开，原来的浏览器窗口可以关掉'), 8000);
   } catch (err) {
     if (box) box.hidden = false;
     if (fill) fill.style.width = '0%';

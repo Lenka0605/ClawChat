@@ -401,7 +401,7 @@
   "正在下载 {ver}（{loaded}）…": "Downloading {ver} ({loaded})…",
   "正在校验安装包完整性…": "Verifying installer integrity…",
   "校验通过，正在打开安装程序…": "Verified. Opening installer…",
-  "已打开安装程序，请按向导完成安装": "Installer opened. Follow the setup wizard to finish.",
+  "安装向导已打开。装好后用桌面或开始菜单里的 ClawChat 打开，原来的浏览器窗口可以关掉": "Installer opened. Once installed, open ClawChat from the desktop or Start menu, and you can close the old browser window.",
   "安装 Windows 原生窗口": "Install Windows Native Window",
   "将从 GitHub 下载最新的 Windows 原生窗口安装包并自动打开。安装时 Windows 可能会提示安全拦截，点「更多信息 → 仍要运行」即可，原有聊天记录和记忆不受影响。": "This will download and open the latest Windows native installer from GitHub. If Windows SmartScreen appears, click “More info → Run anyway”. Your chat history and memory won't be affected.",
   "下载并安装": "Download & Install",

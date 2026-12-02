@@ -1,6 +1,7 @@
 // 仅连接固定的聊天首页，不能让本地预览网页或子框架获得原生通知接口。
 (() => {
   if (window !== window.top || (location.origin !== 'http://127.0.0.1:7317' || location.pathname !== '/')) return;
+  window.__clawchatShell = 'tauri';
   const invoke = (message) => window.__TAURI__.core.invoke('native_message', { message }).catch(() => {});
   window.webkit = { messageHandlers: { clawchat: { postMessage(message) {
     if (!message || typeof message !== 'object') return;

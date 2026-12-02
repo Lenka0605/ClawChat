@@ -87,6 +87,27 @@ test('找不到 win-v* Release（404、空列表或只有草稿/非 win-v 标签
   assert.equal(rEmpty.ok, false);
   assert.equal(rEmpty.status, 404);
   assert.match(rEmpty.error, /还没有发布过/);
+
+  // 只认标准命名 ClawChat_*_x64-setup.exe，不兜底乱下其他 .exe
+  const rWrongExe = await installWindowsShell({
+    platform: 'win32',
+    shell: '',
+    fetchImpl: async () => fakeResponse({
+      status: 200,
+      json: [{
+        tag_name: 'win-v1.0.0',
+        draft: false,
+        prerelease: false,
+        assets: [
+          { name: 'other-tool.exe', browser_download_url: 'https://github.com/Lenka0605/ClawChat/releases/download/win-v1.0.0/other-tool.exe' },
+          { name: 'SHA256SUMS.txt', browser_download_url: 'https://github.com/Lenka0605/ClawChat/releases/download/win-v1.0.0/SHA256SUMS.txt' },
+        ],
+      }],
+    }),
+  });
+  assert.equal(rWrongExe.ok, false);
+  assert.equal(rWrongExe.status, 502);
+  assert.match(rWrongExe.error, /缺少安装包/);
 });
 
 test('非 GitHub 域名（或 302 重定向跳出白名单）时拒绝下载', async () => {
