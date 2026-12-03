@@ -4264,6 +4264,13 @@ function handleEvent(ev) {
       rebuildMembers();
       renderShell();
       renderEngines();
+      if ($('#dlg-settings')?.open) renderBulkRemove();
+      if ($('#dlg-room')?.open && S.editing) {
+        updateMemberStates();
+        syncMemberFields();
+        syncSavedRoomSnapshot();
+        renderRoomRemove(roomById(S.editing));
+      }
       break;
     case 'rooms':
       S.rooms = ev.rooms || [];
@@ -4271,10 +4278,15 @@ function handleEvent(ev) {
       syncJointMembers();
       buildMentionRes();
       buildMentionItems();
-      if (S.current && !currentConv()) S.current = null;
-      renderConvs();
-      renderShell();
+      if ($('#dlg-room')?.open && S.editing) syncOpenRoomDialogMembers(roomById(S.editing));
+      if (S.current && !currentConv()) {
+        syncCurrentConvAfterRoomChange();
+      } else {
+        renderConvs();
+        renderShell();
+      }
       renderEngines(); // 侧栏的黄色提醒只管有聊天用到的程序
+      if ($('#dlg-settings')?.open) renderBulkRemove();
       break;
     case 'cleared':
       // 这个群的聊天记录被清空了：本地的也清掉，正在看的话重画
@@ -5904,6 +5916,7 @@ async function openSettings(tab = 'general') {
   if (!dlg.open) dlg.showModal();
   reportDragRegions();
   showSettingsTab(tab);
+  renderBulkRemove();
   renderEngines();
   renderUsage();
   if (tab === 'engines') refreshUsage();
@@ -6805,6 +6818,7 @@ function renderRoomTabs(room) {
 
 function openDialog(room, preset = null) {
   S.editing = room ? room.id : null;
+  S.editingServerMembers = room ? new Set(localMembersOf(room)) : null;
   roomTab = 'members';
   const d = room || { ...S.defaults, name: '', cwd: '', members: preset || defaultMembers() };
   // 联合群里的成员一般用「节点:成员」的 key 存，自己这边的 id 从 jointMembers 里取
@@ -6845,6 +6859,7 @@ function openDialog(room, preset = null) {
   folderSel.value = room?.folder && S.folders.some((f) => f.id === room.folder) ? room.folder : '';
   fillModelOptions(room);
   syncMemberFields();
+  renderRoomRemove(room);
   renderAutoSwitch(room);
   renderRoomTabs(room);
   $('#form-error').hidden = true;
@@ -6927,6 +6942,319 @@ async function submitDialog(e) {
     $('#form-error').hidden = false;
   } finally {
     btn.disabled = false;
+  }
+}
+
+// 当前正在看的私聊成员被移除后：切回该群聊并重新加载群消息（连群都没了则清空当前视图）
+async function syncCurrentConvAfterRoomChange(fallbackRoomId = null) {
+  if (!S.current || currentConv()) return false;
+  const prev = parseKey(S.current);
+  const targetRoomId = prev?.roomId && roomById(prev.roomId)
+    ? prev.roomId
+    : fallbackRoomId && roomById(fallbackRoomId)
+      ? fallbackRoomId
+      : null;
+  if (targetRoomId) {
+    await openConv(`g:${targetRoomId}`, { keepFocus: true });
+  } else {
+    S.current = null;
+    renderConvs();
+    renderShell();
+    renderMessages();
+  }
+  return true;
+}
+
+// 服务端移除或回收成员后，按字段把打开弹窗时记下的基准（roomFormSnapshot.saved）同步成最新形态：
+// 去掉被移除成员的勾选（以及已回收多开号的模型/思考/换档行），保留其他所有字段原来的基准，
+// 这样没动过的表单保持干净，有未保存修改时把自己的修改撤回也能恢复干净
+function syncSavedRoomSnapshot(removedIds = []) {
+  if (!roomFormSnapshot.saved) return;
+  let entries;
+  try {
+    entries = JSON.parse(roomFormSnapshot.saved);
+  } catch {
+    return;
+  }
+  if (!Array.isArray(entries)) return;
+  const removed = new Set(removedIds);
+  const active = new Set(AGENT_IDS);
+  const droppedNames = new Set([...removed].map((id) => fieldName('member', id)));
+  const agentFromField = (name) => {
+    const m = /^(?:member|model|effort)([A-Z][a-z0-9]*)$/.exec(String(name || ''));
+    return m ? m[1][0].toLowerCase() + m[1].slice(1) : null;
+  };
+  const next = [];
+  for (const [k, v] of entries) {
+    if (k === 'autoSwitch' && Array.isArray(v)) {
+      next.push([
+        k,
+        v
+          .filter((row) => active.has(row.agent))
+          .map((row) => (removed.has(row.agent) ? { ...row, hidden: true } : row)),
+      ]);
+      continue;
+    }
+    if (droppedNames.has(k)) continue;
+    const owner = agentFromField(k);
+    if (owner && !active.has(owner)) continue;
+    next.push([k, v]);
+  }
+  roomFormSnapshot.saved = JSON.stringify(next);
+}
+
+// 群设置弹窗打开期间，外部或本窗口移除了服务端成员：同步取消对应勾选，同时保留用户其他未保存修改
+function syncOpenRoomDialogMembers(room) {
+  if (!$('#dlg-room')?.open || !S.editing) return;
+  if (!room || room.id !== S.editing) {
+    S.editingServerMembers = null;
+    renderRoomRemove(null);
+    return;
+  }
+  const prev = S.editingServerMembers || new Set();
+  const next = new Set(localMembersOf(room));
+  const removed = [...prev].filter((id) => !next.has(id));
+  S.editingServerMembers = next;
+  if (removed.length) {
+    for (const id of removed) {
+      PENDING_CLONES.delete(id);
+      const box = formField(fieldName('member', id));
+      if (box) box.checked = false;
+    }
+    const solo = !room.joint && next.size === 1;
+    $('#dlg-title').textContent = room.joint ? tr('联合群设置') : solo ? tr('聊天设置') : tr('群设置');
+    const del = $('#btn-delete');
+    if (del && !del.dataset.armed) del.textContent = solo ? tr('删除聊天') : tr('删除群聊');
+    updateMemberStates();
+    syncMemberFields();
+    syncSavedRoomSnapshot(removed);
+  } else {
+    syncSavedRoomSnapshot();
+  }
+  renderRoomRemove(room);
+}
+
+// 房间里的本机成员（排除联合群对方的远程成员），与后端 lib/remove-agent.js 口径完全一致
+function localMembersOf(room) {
+  if (!room) return [];
+  const raw = room.joint && room.jointMembers?.length
+    ? room.jointMembers.filter((m) => m.mine).map((m) => m.agentId)
+    : (room.members || []);
+  return raw.filter((id) => id && !S.agents?.[id]?.remote && !String(id).includes(':') && !(S.jointMembers?.[id] && !S.jointMembers[id].mine));
+}
+
+// 统计某个模型家族在全部聊天里的分布，用来算通用设置「批量移除成员」的提示和确认文案
+function familyRemovalStats(family) {
+  const removableRooms = [];
+  const soloRooms = [];
+  const jointRooms = [];
+  let removableCount = 0;
+  let totalRooms = 0;
+  let totalCount = 0;
+  for (const r of S.rooms) {
+    const locals = localMembersOf(r);
+    const matched = locals.filter((id) => baseOf(id) === family);
+    if (!matched.length) continue;
+    totalRooms += 1;
+    totalCount += matched.length;
+    if (r.joint?.role === 'guest') {
+      jointRooms.push(r);
+      continue;
+    }
+    const remain = locals.filter((id) => baseOf(id) !== family);
+    if (!remain.length) soloRooms.push(r);
+    else {
+      removableRooms.push(r);
+      removableCount += matched.length;
+    }
+  }
+  return { removableRooms, removableCount, soloRooms, jointRooms, totalRooms, totalCount };
+}
+
+function renderBulkRemove() {
+  const sel = $('#bulk-remove-agent');
+  const btn = $('#btn-bulk-remove');
+  const hint = $('#bulk-remove-hint');
+  if (!sel || !btn || !hint) return;
+  const prev = sel.value;
+  const statsMap = Object.fromEntries(BASE_IDS.map((b) => [b, familyRemovalStats(b)]));
+  sel.innerHTML = BASE_IDS.map((b) => {
+    const st = statsMap[b];
+    const name = agentName(b);
+    let label;
+    if (!st.totalRooms) label = tr('{name}（未加入任何聊天）', { name });
+    else if (st.totalCount > st.totalRooms) label = tr('{name}（在 {rooms} 个聊天中，共 {count} 位）', { name, rooms: st.totalRooms, count: st.totalCount });
+    else label = tr('{name}（在 {rooms} 个聊天中）', { name, rooms: st.totalRooms });
+    return `<option value="${esc(b)}">${esc(label)}</option>`;
+  }).join('');
+  if (prev && BASE_IDS.includes(prev)) sel.value = prev;
+  else sel.value = BASE_IDS.find((b) => statsMap[b].removableRooms.length > 0) || BASE_IDS[0];
+  updateBulkRemoveHint();
+}
+
+function updateBulkRemoveHint() {
+  const sel = $('#bulk-remove-agent');
+  const btn = $('#btn-bulk-remove');
+  const hint = $('#bulk-remove-hint');
+  if (!sel || !btn || !hint) return;
+  const family = sel.value;
+  const name = agentName(family);
+  const st = familyRemovalStats(family);
+  btn.disabled = st.removableRooms.length === 0;
+  if (!st.totalRooms) {
+    hint.textContent = tr('当前没有任何聊天包含 {name}。', { name });
+    return;
+  }
+  const notes = [];
+  if (st.removableRooms.length > 0) {
+    notes.push(tr('将从 {rooms} 个群聊移除共 {count} 位 {name}（含多开）；正在干活的任务会停止，聊天记录保留。', { rooms: st.removableRooms.length, count: st.removableCount, name }));
+  } else {
+    notes.push(tr('{name} 目前只在无法移空的聊天中，至少需保留一位成员。', { name }));
+  }
+  if (st.soloRooms.length > 0) notes.push(tr('另有 {n} 个仅含 {name} 的聊天将保留。', { n: st.soloRooms.length, name }));
+  if (st.jointRooms.length > 0) notes.push(tr('另有 {n} 个加入方联合群将跳过。', { n: st.jointRooms.length }));
+  hint.textContent = notes.join(' ');
+}
+
+async function bulkRemoveAgent() {
+  const sel = $('#bulk-remove-agent');
+  const btn = $('#btn-bulk-remove');
+  if (!sel || !btn) return;
+  const family = sel.value;
+  const name = agentName(family);
+  const st = familyRemovalStats(family);
+  if (!st.removableRooms.length) return;
+  const lines = [
+    tr('将从 {rooms} 个群聊中移除全部 {name}（共 {count} 位，含 2 号、3 号等多开成员）。正在进行的任务会停止，聊天记录保留。', { rooms: st.removableRooms.length, count: st.removableCount, name }),
+  ];
+  if (st.soloRooms.length > 0) lines.push(tr('有 {n} 个仅含 {name} 的聊天会自动保留，不会被删除。', { n: st.soloRooms.length, name }));
+  if (st.jointRooms.length > 0) lines.push(tr('有 {n} 个加入方联合群归主持方管理，会自动跳过。', { n: st.jointRooms.length }));
+  const ok = await askConfirm({
+    title: tr('从所有群聊移除 {name}？', { name }),
+    text: lines.join('\n'),
+    ok: tr('确认移除'),
+  });
+  if (!ok) return;
+  btn.disabled = true;
+  try {
+    const res = await api('POST', `/api/agents/${encodeURIComponent(family)}/remove-all`);
+    if (res.agents) {
+      S.agents = res.agents;
+      rebuildMembers();
+    }
+    if (Array.isArray(res.rooms)) {
+      S.rooms = res.rooms;
+      S.jointMembers = {};
+      syncJointMembers();
+      buildMentionRes();
+      buildMentionItems();
+      if ($('#dlg-room')?.open && S.editing) syncOpenRoomDialogMembers(roomById(S.editing));
+      if (!(await syncCurrentConvAfterRoomChange())) {
+        renderConvs();
+        renderShell();
+      }
+      renderEngines();
+    }
+    const parts = [];
+    if (res.updatedRooms > 0) parts.push(tr('已从 {rooms} 个群聊移除 {count} 位 {name}', { rooms: res.updatedRooms, count: res.removedCount, name }));
+    else parts.push(tr('没有可移除 {name} 的群聊', { name }));
+    if (res.skippedSolo > 0) parts.push(tr('{n} 个仅含它的聊天已保留', { n: res.skippedSolo }));
+    if (res.skippedJoint > 0) parts.push(tr('{n} 个加入方联合群已跳过', { n: res.skippedJoint }));
+    toast(parts.join(I18N.lang === 'en' ? '; ' : '；'), 5000);
+    renderBulkRemove();
+  } catch (err) {
+    toast(err.message, 5000);
+    updateBulkRemoveHint();
+  }
+}
+
+// 群设置里「按模型一键移除」：只对已有群（非加入方联合群）展示当前群里存在的模型家族
+function renderRoomRemove(room) {
+  const box = $('#room-remove-box');
+  const list = $('#room-remove-list');
+  const hint = $('#room-remove-hint');
+  if (!box || !list || !hint) return;
+  if (!room || room.joint?.role === 'guest') {
+    box.hidden = true;
+    list.innerHTML = '';
+    hint.hidden = true;
+    return;
+  }
+  const locals = localMembersOf(room);
+  const groups = BASE_IDS
+    .map((base) => ({ base, members: locals.filter((id) => baseOf(id) === base) }))
+    .filter((g) => g.members.length > 0);
+  if (!groups.length) {
+    box.hidden = true;
+    list.innerHTML = '';
+    hint.hidden = true;
+    return;
+  }
+  const onlyOne = groups.length <= 1;
+  box.hidden = false;
+  list.innerHTML = groups.map((g) => {
+    const name = agentName(g.base);
+    const count = g.members.length > 1 ? `<span class="chip-count">${esc(tr('{n} 位', { n: g.members.length }))}</span>` : '';
+    return `<button type="button" class="room-remove-chip" data-remove-family="${esc(g.base)}"${onlyOne ? ' disabled' : ''}>${avatarHtml(g.base)}<span>${esc(tr('移除 {name}', { name }))}</span>${count}</button>`;
+  }).join('');
+  list.querySelectorAll('[data-remove-family]').forEach((btn) => {
+    btn.onclick = () => removeAgentFromCurrentRoom(btn.dataset.removeFamily, btn);
+  });
+  if (onlyOne) {
+    hint.textContent = tr('当前聊天里只有 {name}，至少要保留一位成员。', { name: agentName(groups[0].base) });
+    hint.hidden = false;
+  } else {
+    hint.hidden = true;
+    hint.textContent = '';
+  }
+}
+
+async function removeAgentFromCurrentRoom(family, btn) {
+  const room = roomById(S.editing);
+  if (!room || room.joint?.role === 'guest') return;
+  const matched = localMembersOf(room).filter((id) => baseOf(id) === family);
+  if (!matched.length) return;
+  const name = agentName(family);
+  const names = matched.map(agentName).join(LIST_SEP);
+  const ok = await askConfirm({
+    title: tr('从「{room}」移除全部 {name}？', { room: room.name, name }),
+    text: tr('将从当前群聊移除：{names}。正在进行的任务会停止，聊天记录保留。', { names }),
+    ok: tr('确认移除'),
+  });
+  if (!ok) return;
+  if (btn) btn.disabled = true;
+  try {
+    const { room: updated, removed, agents } = await api('POST', `/api/rooms/${encodeURIComponent(room.id)}/remove-agent`, { agent: family });
+    if (agents) {
+      S.agents = agents;
+      rebuildMembers();
+    }
+    S.rooms = S.rooms.map((r) => (r.id === updated.id ? updated : r));
+    for (const id of [...PENDING_CLONES]) if (baseOf(id) === family) PENDING_CLONES.delete(id);
+    for (const id of AGENT_IDS) {
+      if (baseOf(id) !== family) continue;
+      const box = formField(fieldName('member', id));
+      if (box) box.checked = false;
+    }
+    S.editingServerMembers = new Set(localMembersOf(updated));
+    const solo = !updated.joint && localMembersOf(updated).length === 1;
+    $('#dlg-title').textContent = updated.joint ? tr('联合群设置') : solo ? tr('聊天设置') : tr('群设置');
+    const del = $('#btn-delete');
+    if (del && !del.dataset.armed) del.textContent = solo ? tr('删除聊天') : tr('删除群聊');
+    updateMemberStates();
+    syncMemberFields();
+    syncSavedRoomSnapshot(removed);
+    renderRoomRemove(updated);
+    if (!(await syncCurrentConvAfterRoomChange(updated.id))) {
+      renderConvs();
+      renderShell();
+    }
+    renderEngines();
+    if ($('#dlg-settings')?.open) renderBulkRemove();
+    toast(tr('已从「{room}」移除 {n} 位 {name}', { room: updated.name, n: removed.length, name }));
+  } catch (err) {
+    toast(err.message, 5000);
+    renderRoomRemove(roomById(S.editing));
   }
 }
 
@@ -7534,6 +7862,8 @@ function bind() {
     storeSet('clawchat.notify', e.target.checked ? 'on' : 'off');
     if (e.target.checked) askNotifyPermission();
   };
+  $('#bulk-remove-agent')?.addEventListener('change', updateBulkRemoveHint);
+  $('#btn-bulk-remove')?.addEventListener('click', bulkRemoveAgent);
   $('#dlg-room').addEventListener('close', reportDragRegions);
   $('#dlg-room').addEventListener('close', closeTierMenu);
   $('#btn-clone-add-text').textContent = tr('多开一位');

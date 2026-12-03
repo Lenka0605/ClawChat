@@ -2242,3 +2242,37 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
 .win-shell-bar > span { display: block; height: 100%; width: 0%; border-radius: 999px; background: var(--accent); transition: width 0.2s ease; }
 .win-shell-text { font-size: 11.5px; color: var(--muted); }
 .win-shell-text.error { color: var(--danger); }
+
+/* 一键移除模型（通用设置批量移除 & 群设置单群移除） */
+.bulk-remove-row { gap: 10px; flex-wrap: wrap; }
+.bulk-remove-row select { flex: 1 1 180px; min-width: 0; max-width: 100%; }
+.danger-btn { color: var(--danger); white-space: nowrap; flex: none; }
+.danger-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--danger) 35%, transparent);
+}
+.danger-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.room-remove-box {
+  margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--group);
+  box-shadow: inset 0 0 0 0.5px var(--line); display: grid; gap: 8px;
+}
+.room-remove-box[hidden] { display: none; }
+.room-remove-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; font-size: 12.5px; }
+.room-remove-head b { font-weight: 600; color: var(--text); }
+.room-remove-head small { font-size: 11px; color: var(--muted); }
+.room-remove-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.room-remove-chip {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px 5px 6px; border-radius: 999px;
+  border: 0; background: var(--fill); color: var(--text); font-size: 12px; cursor: pointer;
+  box-shadow: inset 0 0 0 0.5px var(--line); transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+.room-remove-chip .avatar { width: 18px; height: 18px; border-radius: 50%; flex: none; }
+.room-remove-chip .chip-count { color: var(--muted); font-size: 11px; }
+.room-remove-chip:hover:not(:disabled) {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--danger) 35%, transparent);
+}
+.room-remove-chip:hover:not(:disabled) .chip-count { color: var(--danger); }
+.room-remove-chip:disabled { opacity: 0.48; cursor: not-allowed; }
+.room-remove-box > .hint { margin: 0; }

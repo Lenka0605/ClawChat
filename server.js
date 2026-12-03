@@ -17,6 +17,7 @@ import { squareIcon } from './lib/icon-fix.js';
 import { setupJoint } from './lib/joint-server.js';
 import { getUsage, onUsageChange, seedCodexUsage } from './lib/usage.js';
 import { agyShown } from './lib/antigravity.js';
+import { removeAgentFromRoom, removeAgentFromAllRooms } from './lib/remove-agent.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -1147,6 +1148,19 @@ async function api(req, res, url, access = 'local') {
       return send(res, 200, { ok: true });
     }
   }
+  // 批量从所有群聊一键移除某个模型（连同它的 2 号、3 号等多开成员）；仅含该模型的聊天和加入方联合群会跳过
+  if (method === 'POST' && parts[0] === 'agents' && parts[1] && parts[2] === 'remove-all' && !parts[3]) {
+    const result = removeAgentFromAllRooms({
+      family: parts[1],
+      agents: AGENTS,
+      store,
+      hub,
+      isGuest: joint.isGuest,
+      pushJointRoom: (roomId) => joint.host.pushRoom(roomId),
+      pruneExtraMembers,
+    });
+    return send(res, 200, { ...result, rooms: store.listRooms().map(joint.roomView), agents: joint.agentsView() });
+  }
   if (method === 'POST' && parts[0] === 'models' && parts[1] === 'check') {
     const { agent, id } = await readBody(req);
     const model = String(id || '').trim();
@@ -1377,6 +1391,21 @@ async function api(req, res, url, access = 'local') {
     if (sub === 'clear' && method === 'POST') {
       hub.clearRoom(room.id, !!(await readBody(req)).forget);
       return send(res, 200, { ok: true });
+    }
+    // 从当前群聊一键移除某个模型（连同它的 2 号、3 号等多开成员）
+    if (sub === 'remove-agent' && method === 'POST') {
+      const { agent } = await readBody(req);
+      const result = removeAgentFromRoom({
+        room,
+        family: String(agent || '').trim(),
+        agents: AGENTS,
+        store,
+        hub,
+        isGuest: joint.isGuest,
+        pushJointRoom: (roomId) => joint.host.pushRoom(roomId),
+        pruneExtraMembers,
+      });
+      return send(res, 200, { ...result, room: joint.roomView(result.room), agents: joint.agentsView() });
     }
     if (sub === 'messages' && method === 'POST') {
       const body = await readBody(req);

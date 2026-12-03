@@ -216,6 +216,11 @@
             <div class="clone-picker" id="clone-picker" hidden></div>
           </div>
           <p id="member-hint" class="hint warn-text" hidden></p>
+          <div class="room-remove-box" id="room-remove-box" hidden>
+            <div class="room-remove-head"><b>按模型一键移除</b><small>同时移除该模型在本群的全部成员（含 2 号、3 号等）</small></div>
+            <div class="room-remove-list" id="room-remove-list"></div>
+            <p class="hint" id="room-remove-hint" hidden></p>
+          </div>
           <div class="joint-entry-row" id="joint-entry-row">
             <button type="button" class="secondary" id="btn-joint-create-open">新建联合群</button>
             <button type="button" class="secondary" id="btn-joint-join-open">加入联合群</button>
@@ -388,6 +393,16 @@
                 <input type="text" id="user-name-input" maxlength="30" placeholder="留空则默认称呼「老板」" autocomplete="off"></label>
             </div>
             <p class="hint">填好后，你发的消息会显示这个名字，AI 也会这样称呼你。</p>
+          </section>
+          <section class="form-section" id="bulk-remove-section">
+            <h3>批量移除成员 <small>从所有群聊中一键移除某个模型（含 2 号、3 号等）</small></h3>
+            <div class="group-box">
+              <div class="form-row bulk-remove-row">
+                <select id="bulk-remove-agent" aria-label="选择要移除的模型"></select>
+                <button type="button" id="btn-bulk-remove" class="secondary danger-btn">从所有群移除</button>
+              </div>
+            </div>
+            <p class="hint" id="bulk-remove-hint"></p>
           </section>
           <section class="form-section" id="remote-section">
             <h3>手机访问 <small>通过 Tailscale，在外面用手机看这个群聊</small></h3>
