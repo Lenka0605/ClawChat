@@ -7389,69 +7389,55 @@ async function syncCurrentConvAfterRoomChange(fallbackRoomId = null) {
 // 这样没动过的表单保持干净，有未保存修改时把自己的修改撤回也能恢复干净
 function syncSavedRoomSnapshot(removedIds = [], addedIds = []) {
   if (!roomFormSnapshot.saved) return;
-  let entries;
+  const removed = new Set(removedIds);
+  const added = new Set(addedIds);
+  let savedEntries;
   try {
-    entries = JSON.parse(roomFormSnapshot.saved);
+    savedEntries = JSON.parse(roomFormSnapshot.saved);
   } catch {
     return;
   }
-  if (!Array.isArray(entries)) return;
-  const removed = new Set(removedIds);
-  const added = new Set(addedIds);
-  const active = new Set(AGENT_IDS);
+  if (!Array.isArray(savedEntries)) return;
+  const savedMap = new Map(savedEntries.map(([k, v]) => [k, v]));
   const agentFromField = (name) => {
     const m = /^(?:member|model|effort)([A-Z][a-z0-9]*)$/.exec(String(name || ''));
     return m ? m[1][0].toLowerCase() + m[1].slice(1) : null;
   };
 
-  // 成员勾选字段和换档行都按 AGENT_IDS 的顺序排（和表单 DOM 一致），单独收集后按序放回；
-  // 其余字段保持原顺序。这样新增/移除成员后，未动过的表单仍能和基准完全对得上。
-  const memberValues = new Map(); // agent -> 勾选值（'on'）
-  const autoRows = new Map(); // agent -> 换档行
-  const others = []; // 其余字段（含 folder、非数组的 autoSwitch）
-  let autoSwitchArray = false;
-
-  for (const [k, v] of entries) {
+  // 以当前表单快照的顺序为准（added/removed 的勾选、模型行、换档行已经反映到 DOM）：
+  // 新增/移除成员的字段用当前值，其余字段沿用旧基准值，这样顺序永远和 FormData 一致，
+  // 没动过的表单保持干净，有未保存修改时撤回自己的修改也能恢复干净。
+  let curEntries;
+  try {
+    curEntries = JSON.parse(roomFormSnapshot());
+  } catch {
+    return;
+  }
+  const next = [];
+  for (const [k, v] of curEntries) {
     if (k === 'autoSwitch') {
-      if (Array.isArray(v)) {
-        autoSwitchArray = true;
-        for (const row of v) {
-          if (!row || !active.has(row.agent)) continue;
-          autoRows.set(row.agent, removed.has(row.agent) ? { ...row, hidden: true } : row);
-        }
-      } else {
-        others.push([k, v]); // 非法结构原样保留
-      }
-      continue;
-    }
-    if (/^member[A-Z]/.test(k)) {
-      const owner = agentFromField(k);
-      if (owner && active.has(owner) && !removed.has(owner)) memberValues.set(owner, v);
+      const curRows = Array.isArray(v) ? v : [];
+      const savedRows = Array.isArray(savedMap.get('autoSwitch')) ? savedMap.get('autoSwitch') : [];
+      const savedRow = new Map(savedRows.map((r) => [r?.agent, r]));
+      const rows = curRows.map((row) => {
+        if (!row?.agent) return row;
+        if (removed.has(row.agent)) return { ...(savedRow.get(row.agent) || row), hidden: true };
+        if (added.has(row.agent)) return row; // 新增成员：当前行（hidden=false、默认值）
+        return savedRow.get(row.agent) || row; // 其他成员沿用旧值，保住未保存修改
+      });
+      next.push(['autoSwitch', rows]);
       continue;
     }
     const owner = agentFromField(k);
-    if (owner && !active.has(owner)) continue; // 已回收的多开号：它的模型/思考字段一起去掉
-    others.push([k, v]);
-  }
-
-  // 外部新增的成员补上勾选
-  for (const id of added) if (active.has(id)) memberValues.set(id, 'on');
-
-  // 成员勾选字段按 AGENT_IDS 顺序重建，放回最前面（和 FormData 顺序一致）
-  const memberEntries = [];
-  for (const id of AGENT_IDS) if (memberValues.has(id)) memberEntries.push([fieldName('member', id), memberValues.get(id)]);
-
-  // 换档行按 AGENT_IDS 顺序重建，removed 的保持隐藏、added 的补默认行
-  if (autoSwitchArray) {
-    const rows = [];
-    for (const id of AGENT_IDS) {
-      if (autoRows.has(id)) rows.push(autoRows.get(id));
-      else if (added.has(id)) rows.push({ agent: id, models: null, effort: '', hidden: false });
+    if (owner) {
+      if (removed.has(owner) && /^member/.test(k)) continue; // 移除成员的勾选去掉
+      if (added.has(owner)) { next.push([k, v]); continue; } // 新增成员（含模型/思考）用当前值
+      next.push(savedMap.has(k) ? [k, savedMap.get(k)] : [k, v]); // 其他成员沿用旧值
+    } else {
+      next.push(savedMap.has(k) ? [k, savedMap.get(k)] : [k, v]); // 非成员字段沿用旧值
     }
-    others.push(['autoSwitch', rows]);
   }
-
-  roomFormSnapshot.saved = JSON.stringify([...memberEntries, ...others]);
+  roomFormSnapshot.saved = JSON.stringify(next);
 }
 
 // 群设置弹窗打开期间，外部或本窗口改了服务端成员：同步勾选状态（新增的勾上、移除的取消），同时保留用户其他未保存修改
