@@ -1388,7 +1388,7 @@ async function installEngineUI(engine) {
   toast(tr('正在安装 {name}（官方的安装程序），大概要一两分钟…', { name }), 8000);
   try {
     const res = await api('POST', '/api/engines/install', { engine });
-    S.engines = res.engines || S.engines;
+    if (res.engines) applyEngines(res.engines);
     // 刚装好、还没登录时服务端会自动打开一次登录页（只在电脑本机上）：像点了「登录」那样把网址接过来
     const login = res.login;
     if (res.ok && login?.url) S.loginLinks[engine] = { url: login.url, code: login.code || '' };
@@ -1431,7 +1431,7 @@ async function loginEngineUI(engine) {
   renderEngines();
   try {
     const res = await api('POST', '/api/engines/login', { engine });
-    S.engines = res.engines || S.engines;
+    if (res.engines) applyEngines(res.engines);
     if (res.ok && res.url) {
       S.loginLinks[engine] = { url: res.url, code: res.code || '' };
       toast(tr('已经在电脑上打开浏览器：用你的 {name} 账号登录，登完这里会自动变成已就绪。', { name }), 9000);
@@ -1536,6 +1536,51 @@ function ensureEngineUpdatesCss() {
 
 let engineUpdatesGen = 0;
 let engineUpdatesInflight = null;
+const ENGINE_UPDATE_WATCH = ['claude', 'codex', 'gemini', 'grok', 'cursor'];
+
+function engineVersionSig(engines, key) {
+  const e = engines?.[key];
+  if (!e) return '';
+  return `${e.path || ''}\0${e.version || ''}\0${key === 'gemini' ? (e.cli || '') : ''}`;
+}
+
+function allEngineVersionSig(engines) {
+  return ENGINE_UPDATE_WATCH.map((k) => `${k}=${engineVersionSig(engines, k)}`).join('\n');
+}
+
+function enginesPanelVisible() {
+  const dlg = $('#dlg-settings');
+  const panel = document.querySelector('#dlg-settings [data-panel="engines"]');
+  return !!(dlg?.open && panel && !panel.hidden);
+}
+
+// 统一更新 S.engines：当程序路径、版本或 Gemini 实际命令发生变化时，立即失效受影响的旧版检查结果、
+// 作废在途旧请求，并在「程序与模型」页可见时发起普通重查（复用后端元数据缓存，无需 force=1）
+function applyEngines(nextEngines, { recheck = true } = {}) {
+  const prev = S.engines || {};
+  const next = nextEngines || {};
+  const changed = ENGINE_UPDATE_WATCH.filter((k) => engineVersionSig(prev, k) !== engineVersionSig(next, k));
+  S.engines = next;
+  if (!changed.length) return;
+  const affected = new Set(changed);
+  if (changed.includes('claude')) {
+    affected.add('deepseek');
+    affected.add('glm');
+    affected.add('api');
+  }
+  // 作废正在飞的旧请求，避免基于旧版本查出的结果晚到后写回
+  engineUpdatesGen += 1;
+  engineUpdatesInflight = null;
+  const nextItems = { ...(S.engineUpdates?.items || {}) };
+  for (const k of affected) delete nextItems[k];
+  S.engineUpdates = {
+    status: enginesPanelVisible() ? 'loading' : 'idle',
+    items: nextItems,
+    checkedAt: S.engineUpdates?.checkedAt || 0,
+    forcing: false,
+  };
+  if (recheck && enginesPanelVisible()) refreshEngineUpdates(false);
+}
 
 function engineUpdateEntry(key) {
   const items = S.engineUpdates?.items || {};
@@ -1577,6 +1622,7 @@ function engineUpdateMetaHtml(key, e) {
 function refreshEngineUpdates(force = false) {
   if (!force && engineUpdatesInflight) return engineUpdatesInflight;
   const gen = ++engineUpdatesGen;
+  const reqSig = allEngineVersionSig(S.engines);
   S.engineUpdates = {
     status: 'loading',
     items: force ? {} : (S.engineUpdates?.items || {}),
@@ -1587,7 +1633,7 @@ function refreshEngineUpdates(force = false) {
   const url = force ? '/api/engines/updates?force=1' : '/api/engines/updates';
   const task = api('GET', url)
     .then((res) => {
-      if (gen !== engineUpdatesGen) return;
+      if (gen !== engineUpdatesGen || reqSig !== allEngineVersionSig(S.engines)) return;
       if (!res || typeof res.updates !== 'object' || !res.updates) {
         S.engineUpdates = { status: 'error', items: {}, checkedAt: Date.now(), forcing: false };
       } else {
@@ -1596,7 +1642,7 @@ function refreshEngineUpdates(force = false) {
       if ($('#dlg-settings')?.open) renderEngines();
     })
     .catch(() => {
-      if (gen !== engineUpdatesGen) return;
+      if (gen !== engineUpdatesGen || reqSig !== allEngineVersionSig(S.engines)) return;
       S.engineUpdates = { status: 'error', items: {}, checkedAt: Date.now(), forcing: false };
       if ($('#dlg-settings')?.open) renderEngines();
     })
@@ -3779,7 +3825,7 @@ function applyState(st) {
   S.folders = st.folders || [];
   rebuildMembers();
   S.defaults = st.defaults || {};
-  S.engines = st.engines || {};
+  applyEngines(st.engines || {}, { recheck: false });
   S.usage = st.usage || {};
   S.projectsDir = st.projectsDir || '';
   S.platform = st.platform || '';
@@ -4414,7 +4460,7 @@ function handleEvent(ev) {
       renderWinShellProgress(ev);
       break;
     case 'engines':
-      S.engines = ev.engines || {};
+      applyEngines(ev.engines || {});
       renderEngines();
       renderShell(); // 模型列表可能多了新模型
       refreshInstallButtons();
@@ -5778,8 +5824,8 @@ async function updateEngine(engine, btn) {
   let ok = false;
   try {
     const res = await api('POST', '/api/engines/update', { engine });
-    S.engines = res.engines || S.engines;
     ok = !!res.ok;
+    if (res.engines) applyEngines(res.engines, { recheck: !ok });
     // Gemini 一次更新两个程序：成功时也把各自的结果说出来
     const summary = engine === 'gemini' ? String(res.output || '').split('\n').filter((l) => /^(Antigravity CLI|Gemini CLI)：/.test(l)).join('；') : '';
     toast(res.ok
@@ -6566,7 +6612,7 @@ async function saveProviderKey(id) {
   btn.textContent = tr('检查中…');
   try {
     const res = await api('POST', `/api/${id}/key`, { key: input.value.trim() });
-    S.engines = res.engines || S.engines;
+    if (res.engines) applyEngines(res.engines);
     input.value = '';
     toast(res.warning || (S.engines[id]?.hasKey ? tr('{name} 的 API Key 已保存，可以用了', { name }) : tr('已删掉 {name} 的 API Key', { name })), 4000);
     if (S.engines[id]?.hasKey && needsClaudeCode(id)) setTimeout(() => offerClaudeCode('key', [id]), 600); // Key 填好了，但借来干活的 Claude Code 还没装
@@ -6597,7 +6643,7 @@ async function saveApiKey() {
     if (key) body.key = key;
     if (!base) body.key = '';
     const res = await api('POST', '/api/api/key', body);
-    S.engines = res.engines || S.engines;
+    if (res.engines) applyEngines(res.engines);
     keyEl.value = '';
     toast(
       res.warning ||
