@@ -3710,6 +3710,7 @@ const compacting = (key) => {
 };
 
 function idleText(r, key) {
+  if (retryWaiting(r)) return ''; // 拥堵等待是正常的，别当成「卡住」提示
   const idle = Date.now() - (S.liveAt.get(key) || r.startedAt);
   if (idle < IDLE_WARN) return '';
   const last = (S.live.get(key) || []).at(-1);
@@ -3731,9 +3732,13 @@ function updateIdle() {
   }
 }
 
-// 模型拥堵自动重试：这一轮没失败，只是暂时排队等模型恢复，到 nextAt 自动续跑（保留原会话和进度）
-const retryWaiting = (r) => !!r?.retry && Number(r.retry.nextAt) > Date.now();
-const retryCountdown = (r) => tr('还剩 {time}', { time: fmtDur(Math.max(0, Number(r.retry?.nextAt) - Date.now())) });
+// 模型拥堵自动重试：这一轮没失败，只是暂时排队等模型恢复，到 nextAt 自动续跑（保留原会话和进度）。
+// 只要 run 还带着 retry 就一直是「等待/准备重试」，直到后端真正启动后把 retry 摘掉。
+const retryWaiting = (r) => !!r?.retry;
+const retryCountdown = (r) => {
+  const ms = Math.max(0, Number(r.retry?.nextAt) - Date.now());
+  return ms > 0 ? tr('还剩 {time}', { time: fmtDur(ms) }) : tr('即将重试');
+};
 
 // 排着队的：它正在另一个场合干活（比如在老板的私聊里），这边有人叫它，要等那一轮干完才来。
 // 显示一张小卡片，不然看着像「没反应」；点「去看看」到它正在干活的那个聊天
@@ -8848,7 +8853,8 @@ function bind() {
     document.querySelectorAll('.elapsed').forEach((el) => (el.textContent = fmtDur(Date.now() - Number(el.dataset.start))));
     document.querySelectorAll('.retry-countdown').forEach((el) => {
       const at = Number(el.dataset.retryAt);
-      el.textContent = tr('还剩 {time}', { time: fmtDur(Math.max(0, at - Date.now())) });
+      const ms = Math.max(0, at - Date.now());
+      el.textContent = ms > 0 ? tr('还剩 {time}', { time: fmtDur(ms) }) : tr('即将重试');
     });
     updateIdle();
   }, 1000);
