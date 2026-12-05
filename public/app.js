@@ -1574,6 +1574,8 @@ function applyEngines(nextEngines, { recheck = true } = {}) {
   // 作废正在飞的旧请求，避免基于旧版本查出的结果晚到后写回
   engineUpdatesGen += 1;
   engineUpdatesInflight = null;
+  engineUpdateJobGen += 1;
+  engineUpdateJobInflight = null;
   const nextItems = { ...(S.engineUpdates?.items || {}) };
   for (const k of affected) delete nextItems[k];
   S.engineUpdates = {
@@ -1662,32 +1664,57 @@ function updateAllCandidateCount() {
   return ENGINE_UPDATE_WATCH.filter((k) => S.engines[k]?.path && items[k]?.status === 'update').length;
 }
 
-function isNewerBatchJob(prev, next) {
-  if (!next) return false;
-  if (!prev || prev.id !== next.id) return true;
-  if (prev.status === 'done' && next.status !== 'done') return false;
-  if (next.status === 'done' && prev.status !== 'done') return true;
-  const pc = Number(prev.completed) || 0;
-  const nc = Number(next.completed) || 0;
-  if (nc !== pc) return nc > pc;
-  const pr = (prev.items || []).filter((x) => x.status === 'running').length;
-  const nr = (next.items || []).filter((x) => x.status === 'running').length;
-  return nr >= pr;
+let engineUpdateJobGen = 0;
+let engineUpdateJobInflight = null;
+
+function batchJobProgressScore(job) {
+  if (!job) return -1;
+  const done = job.status === 'done' ? 1 : 0;
+  const completed = Number(job.completed) || 0;
+  const running = (job.items || []).filter((x) => x.status === 'running').length;
+  const hasCurrent = job.current ? 1 : 0;
+  return done * 1e9 + completed * 1e4 + running * 10 + hasCurrent;
 }
 
-function applyEngineUpdateJob(nextJob, { allowEmpty = false } = {}) {
-  const prev = S.engineUpdateJob;
-  if (!nextJob) {
-    if (allowEmpty && prev) {
-      S.engineUpdateJob = null;
-      if ($('#dlg-settings')?.open) renderEngineBatch();
-    }
-    return;
+function isNewerBatchJob(prev, next, { allowEqual = false } = {}) {
+  if (!next) return false;
+  if (!prev) return true;
+  if (prev.id !== next.id) {
+    const ps = Number(prev.startedAt) || 0;
+    const ns = Number(next.startedAt) || 0;
+    if (ns !== ps) return ns > ps;
+    return next.status === 'running' && prev.status === 'done';
   }
-  if (!isNewerBatchJob(prev, nextJob)) return;
-  const justFinished = prev?.id === nextJob.id && prev.status !== 'done' && nextJob.status === 'done';
-  if (nextJob.status === 'running' && S.dismissedBatchJobId === nextJob.id) S.dismissedBatchJobId = '';
-  S.engineUpdateJob = nextJob;
+  const pScore = batchJobProgressScore(prev);
+  const nScore = batchJobProgressScore(next);
+  return allowEqual ? nScore >= pScore : nScore > pScore;
+}
+
+// 批量更新快照与附带 engines 原子接受或原子丢弃：
+// 1) 请求代次过期（期间收到 SSE 或更新的 GET/POST）整包丢弃，绝不回滚 engines 或任务状态；
+// 2) 跨任务按 startedAt 判新旧，旧任务或 job:null 绝不覆盖正在运行的新任务。
+function acceptEngineUpdatePayload({ job, engines, allowEmpty = false, fromSse = false, expectedGen = null } = {}) {
+  if (expectedGen !== null && expectedGen !== engineUpdateJobGen) return false;
+  const prev = S.engineUpdateJob;
+  if (!job) {
+    if (!allowEmpty) return false;
+    if (prev?.status === 'running') return false;
+    engineUpdateJobGen += 1;
+    engineUpdateJobInflight = null;
+    if (prev) S.engineUpdateJob = null;
+    if ($('#dlg-settings')?.open) {
+      renderEngines();
+      renderEngineBatch();
+    }
+    return true;
+  }
+  if (!isNewerBatchJob(prev, job, { allowEqual: fromSse })) return false;
+  engineUpdateJobGen += 1;
+  engineUpdateJobInflight = null;
+  const justFinished = prev?.id === job.id && prev.status !== 'done' && job.status === 'done';
+  if (job.status === 'running' && S.dismissedBatchJobId === job.id) S.dismissedBatchJobId = '';
+  if (engines) applyEngines(engines, { recheck: false });
+  S.engineUpdateJob = job;
   if ($('#dlg-settings')?.open) {
     renderEngines();
     renderEngineBatch();
@@ -1696,15 +1723,20 @@ function applyEngineUpdateJob(nextJob, { allowEmpty = false } = {}) {
     renderShell();
     if (enginesPanelVisible()) refreshEngineUpdates(false);
   }
+  return true;
 }
 
-let engineUpdateJobInflight = null;
 function refreshEngineUpdateJob() {
   if (engineUpdateJobInflight) return engineUpdateJobInflight;
+  const gen = ++engineUpdateJobGen;
   const task = api('GET', '/api/engines/update-all')
     .then((res) => {
-      if (res?.engines) applyEngines(res.engines, { recheck: false });
-      applyEngineUpdateJob(res?.job || null, { allowEmpty: true });
+      acceptEngineUpdatePayload({
+        job: res?.job || null,
+        engines: res?.engines,
+        allowEmpty: true,
+        expectedGen: gen,
+      });
     })
     .catch(() => {})
     .finally(() => {
@@ -1718,15 +1750,18 @@ async function startBatchEngineUpdate() {
   if (S.batchUpdateStarting || S.engineUpdateJob?.status === 'running') return;
   if (Object.keys(S.updatingEngines).length > 0) return;
   S.batchUpdateStarting = true;
+  const gen = ++engineUpdateJobGen;
+  engineUpdateJobInflight = null;
   renderEngines();
   renderEngineBatch();
   try {
     const res = await api('POST', '/api/engines/update-all');
-    if (res?.engines) applyEngines(res.engines, { recheck: false });
+    if (gen !== engineUpdateJobGen) return; // 期间 SSE 已推来更新进度/结果，晚到的启动响应整包丢弃
     if (res?.job) {
       if (S.dismissedBatchJobId === res.job.id) S.dismissedBatchJobId = '';
-      applyEngineUpdateJob(res.job);
+      acceptEngineUpdatePayload({ job: res.job, engines: res.engines, expectedGen: gen });
     } else if (res?.empty) {
+      if (res.engines) applyEngines(res.engines, { recheck: false });
       toast(tr('目前没有需要更新的程序'), 4000);
       refreshEngineUpdates(false);
     }
@@ -4666,8 +4701,7 @@ function handleEvent(ev) {
       offerClaudeCode('start');
       break;
     case 'engine-update-all':
-      if (ev.engines) applyEngines(ev.engines, { recheck: false });
-      applyEngineUpdateJob(ev.job || null);
+      acceptEngineUpdatePayload({ job: ev.job || null, engines: ev.engines, fromSse: true });
       break;
     case 'installing':
       S.installing[ev.engine] = !!ev.on;
