@@ -1,0 +1,11 @@
+{
+  "程序正在被聊天任务使用，本次跳过，不会打断聊天": "This program is in use by a chat task. Skipped without interrupting the chat.",
+  "已有程序正在更新，请等当前更新完成后再试": "A program update is already in progress. Try again after it finishes.",
+  "程序版本或使用方式已改变，无法核验，请刷新程序列表后重试": "The program version or mode has changed and could not be verified. Refresh the program list and try again.",
+  "当前版本已达到目标，无需重复更新": "The installed version already meets the target. No update is needed.",
+  "更新命令执行失败": "The update command failed.",
+  "更新命令已完成，但版本尚未达到目标或无法核验，请稍后重试": "The update command finished, but the target version was not reached or could not be verified. Try again later.",
+  "更新完成，版本核验通过": "Update completed and the installed version was verified.",
+  "更新或版本核验失败，请稍后重试": "The update or version verification failed. Try again later.",
+  "暂时无法确定哪些程序需要更新，请稍后重试": "Unable to determine which programs need updating. Try again later."
+}
