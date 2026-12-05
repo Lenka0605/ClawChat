@@ -7398,45 +7398,92 @@ function syncSavedRoomSnapshot(removedIds = [], addedIds = []) {
     return;
   }
   if (!Array.isArray(savedEntries)) return;
-  const savedMap = new Map(savedEntries.map(([k, v]) => [k, v]));
+  const active = new Set(AGENT_IDS);
   const agentFromField = (name) => {
     const m = /^(?:member|model|effort)([A-Z][a-z0-9]*)$/.exec(String(name || ''));
     return m ? m[1][0].toLowerCase() + m[1].slice(1) : null;
   };
-
-  // 以当前表单快照的顺序为准（added/removed 的勾选、模型行、换档行已经反映到 DOM）：
-  // 新增/移除成员的字段用当前值，其余字段沿用旧基准值，这样顺序永远和 FormData 一致，
-  // 没动过的表单保持干净，有未保存修改时撤回自己的修改也能恢复干净。
-  let curEntries;
+  // 当前快照只用来取新增成员（尤其多开号）的模型/思考当前值
+  let curMap;
   try {
-    curEntries = JSON.parse(roomFormSnapshot());
+    curMap = new Map(JSON.parse(roomFormSnapshot()).map(([k, v]) => [k, v]));
   } catch {
-    return;
+    curMap = new Map();
   }
-  const next = [];
-  for (const [k, v] of curEntries) {
+  const curAutoRows = new Map((Array.isArray(curMap.get('autoSwitch')) ? curMap.get('autoSwitch') : []).map((r) => [r?.agent, r]));
+
+  // 从旧基准出发，保持「字段存在/缺席」和顺序：成员勾选、模型、思考字段单独收集后按 AGENT_IDS 顺序放回，
+  // 其余字段（含取消勾选的 collab 这类 checkbox）原样保留旧值和位置。
+  const memberValues = new Map(); // agent -> 'on'
+  const modelValues = new Map(); // agent -> 模型
+  const effortValues = new Map(); // agent -> 思考
+  const others = []; // 非成员字段，保持旧顺序
+  let modelEffortAnchor = -1; // 模型/思考字段应插回 others 的位置（第一个 model/effort 之前）
+  let autoSwitch = null;
+  let autoSwitchSeen = false;
+
+  for (const [k, v] of savedEntries) {
     if (k === 'autoSwitch') {
-      const curRows = Array.isArray(v) ? v : [];
-      const savedRows = Array.isArray(savedMap.get('autoSwitch')) ? savedMap.get('autoSwitch') : [];
-      const savedRow = new Map(savedRows.map((r) => [r?.agent, r]));
-      const rows = curRows.map((row) => {
-        if (!row?.agent) return row;
-        if (removed.has(row.agent)) return { ...(savedRow.get(row.agent) || row), hidden: true };
-        if (added.has(row.agent)) return row; // 新增成员：当前行（hidden=false、默认值）
-        return savedRow.get(row.agent) || row; // 其他成员沿用旧值，保住未保存修改
-      });
-      next.push(['autoSwitch', rows]);
+      autoSwitchSeen = true;
+      autoSwitch = v;
       continue;
     }
-    const owner = agentFromField(k);
-    if (owner) {
-      if (removed.has(owner) && /^member/.test(k)) continue; // 移除成员的勾选去掉
-      if (added.has(owner)) { next.push([k, v]); continue; } // 新增成员（含模型/思考）用当前值
-      next.push(savedMap.has(k) ? [k, savedMap.get(k)] : [k, v]); // 其他成员沿用旧值
-    } else {
-      next.push(savedMap.has(k) ? [k, savedMap.get(k)] : [k, v]); // 非成员字段沿用旧值
+    if (/^member[A-Z]/.test(k)) {
+      const owner = agentFromField(k);
+      if (owner && active.has(owner) && !removed.has(owner)) memberValues.set(owner, v);
+      continue;
     }
+    if (/^(model|effort)[A-Z]/.test(k)) {
+      if (modelEffortAnchor === -1) modelEffortAnchor = others.length;
+      const owner = agentFromField(k);
+      if (!owner || !active.has(owner)) continue; // 已回收多开号的模型/思考去掉
+      if (/^model/.test(k)) modelValues.set(owner, v);
+      else effortValues.set(owner, v);
+      continue;
+    }
+    others.push([k, v]);
   }
+
+  // 外部新增成员补上勾选，模型/思考用当前表单里的值
+  for (const id of added) {
+    if (!active.has(id)) continue;
+    memberValues.set(id, 'on');
+    const mn = fieldName('model', id);
+    if (curMap.has(mn)) modelValues.set(id, curMap.get(mn));
+    const en = fieldName('effort', id);
+    if (curMap.has(en)) effortValues.set(id, curMap.get(en));
+  }
+
+  // 成员勾选按 AGENT_IDS 顺序（和 FormData 里 member 字段的顺序一致）
+  const memberEntries = [];
+  for (const id of AGENT_IDS) if (memberValues.has(id)) memberEntries.push([fieldName('member', id), memberValues.get(id)]);
+
+  // 模型/思考按 AGENT_IDS 顺序交错（modelX, effortX, modelY, effortY…）
+  const modelEffortEntries = [];
+  for (const id of AGENT_IDS) {
+    if (modelValues.has(id)) modelEffortEntries.push([fieldName('model', id), modelValues.get(id)]);
+    if (effortValues.has(id)) modelEffortEntries.push([fieldName('effort', id), effortValues.get(id)]);
+  }
+  if (modelEffortAnchor >= 0) others.splice(modelEffortAnchor, 0, ...modelEffortEntries);
+  else if (modelEffortEntries.length) others.push(...modelEffortEntries);
+
+  const next = [...memberEntries, ...others];
+
+  // 换档行：保持旧基准顺序，removed 隐藏、added 用当前行并补到末尾（和 ensureAutoSwitchRows 的追加一致）
+  if (autoSwitchSeen) {
+    const rows = [];
+    const seen = new Set();
+    for (const row of Array.isArray(autoSwitch) ? autoSwitch : []) {
+      if (!row?.agent) { rows.push(row); continue; }
+      seen.add(row.agent);
+      if (removed.has(row.agent)) rows.push({ ...row, hidden: true });
+      else if (added.has(row.agent)) rows.push(curAutoRows.get(row.agent) || { ...row, hidden: false });
+      else rows.push(row);
+    }
+    for (const id of added) if (!seen.has(id) && curAutoRows.has(id)) rows.push(curAutoRows.get(id));
+    next.push(['autoSwitch', rows]);
+  }
+
   roomFormSnapshot.saved = JSON.stringify(next);
 }
 
