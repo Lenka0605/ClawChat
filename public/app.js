@@ -1574,7 +1574,7 @@ function applyEngines(nextEngines, { recheck = true } = {}) {
   const nextItems = { ...(S.engineUpdates?.items || {}) };
   for (const k of affected) delete nextItems[k];
   S.engineUpdates = {
-    status: enginesPanelVisible() ? 'loading' : 'idle',
+    status: recheck && enginesPanelVisible() ? 'loading' : 'idle',
     items: nextItems,
     checkedAt: S.engineUpdates?.checkedAt || 0,
     forcing: false,
@@ -3825,7 +3825,7 @@ function applyState(st) {
   S.folders = st.folders || [];
   rebuildMembers();
   S.defaults = st.defaults || {};
-  applyEngines(st.engines || {}, { recheck: false });
+  applyEngines(st.engines || {});
   S.usage = st.usage || {};
   S.projectsDir = st.projectsDir || '';
   S.platform = st.platform || '';
