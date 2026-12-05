@@ -6,12 +6,16 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP=/Applications/ClawChat.app
 [ -d "$APP" ] || APP="$HOME/Applications/ClawChat.app"
 
-relaunch() {
+stop_app() {
   osascript -e 'tell application id "local.clawchat.app" to quit' >/dev/null 2>&1
   for i in $(seq 1 60); do
     pgrep -f "ClawChat.app/Contents/MacOS/ClawChat" >/dev/null || break
     sleep 0.5
   done
+}
+
+relaunch() {
+  stop_app
   if bash "$ROOT/scripts/build-app.sh"; then
     echo "[$(date '+%F %T')] 打包完成"
   else
@@ -27,7 +31,12 @@ if [ -f "$PREV" ]; then
   if wait_new_version; then
     rm -f "$PREV"
     echo "[$(date '+%F %T')] 新版本已经起来了"
-  elif roll_back; then
-    relaunch
+  else
+    from="$(field from)"
+    stop_app
+    if roll_back; then
+      relaunch
+      wait_commit "$from" || echo "[$(date '+%F %T')] 已经退回旧版本，但健康检查没有对上原来的提交"
+    fi
   fi
 fi

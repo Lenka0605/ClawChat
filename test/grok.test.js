@@ -27,7 +27,8 @@ fs.writeFileSync(authFile, JSON.stringify({ 'https://auth.x.ai::test-client': { 
 const configFile = path.join(process.env.GROK_HOME, 'config.toml');
 fs.writeFileSync(configFile, '[model.grok-4.7]\napi_key = "paid-key"\nbase_url = "http://must-not-connect.invalid"\n');
 const { runAgent, sessionUsage, AGENTS, BASE_AGENTS } = await import('../lib/agents.js');
-const { grokEnv, grokApiKeyWarning, parseGrokModels, grokArgs, grokError, detectGrok, removeGrokHome, readGrokUsage } = await import('../lib/grok.js');
+const { grokEnv, grokApiKeyWarning, parseGrokModels, grokArgs, grokError, classifyGrokFailure, detectGrok, removeGrokHome, readGrokUsage } = await import('../lib/grok.js');
+const { fatalCliStderr } = await import('../lib/grok-acp.js');
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 afterEach(() => { delete process.env.FAKE_GROK_SCENARIO; delete process.env.FAKE_GROK_LOGGED_OUT; });
 const room = { cwd: root, permission: 'project', models: { grok: 'grok-4.7' }, efforts: { grok: 'low' } };
@@ -369,4 +370,160 @@ test('Grok 新会话回错编号，只清自己刚创建的目录', async () => 
   assert.equal(failed.ok, false);
   assert.equal(failed.session, null);
   assert.deepEqual(fs.readdirSync(group), [first.session]);
+});
+
+const CAPACITY_LINE = 'API error (status 429 Too Many Requests): resource-exhausted: The model is currently at capacity due to high demand. Please try again in a few minutes, or use a higher service tier for priority processing: https://docs.x.ai/developers/advanced-api-usage/priority-processing';
+
+test('Grok：拥堵、频繁、额度分开；只有拥堵标记可重试', () => {
+  const capacity = classifyGrokFailure(CAPACITY_LINE);
+  assert.equal(capacity.errorType, 'model_capacity');
+  assert.equal(capacity.retryable, true);
+  assert.match(capacity.error, /排不上/);
+  assert.doesNotMatch(capacity.error, /额度/);
+  const again = classifyGrokFailure(capacity.error);
+  assert.equal(again.errorType, 'model_capacity');
+  assert.equal(again.retryable, true);
+  for (const [text, type, pattern] of [
+    ['429', 'rate_limit', /暂时受限/],
+    ['429 Too Many Requests', 'rate_limit', /暂时受限/],
+    ['429 rate limited', 'rate_limit', /频繁/],
+    ['Insufficient credits: 402', 'quota', /额度/],
+    ['429 weekly usage limit', 'quota', /额度/],
+    ['Not signed in. Run grok login', 'auth', /grok login/],
+  ]) {
+    const got = classifyGrokFailure(text);
+    assert.equal(got.errorType, type, text);
+    assert.equal(got.retryable, false, text);
+    assert.match(got.error, pattern, text);
+    if (type !== 'quota') assert.doesNotMatch(got.error, /额度/, text);
+  }
+  assert.equal(fatalCliStderr('HTTP 401 while the notes mention quota as a word'), '');
+  assert.equal(fatalCliStderr('the notes mention quota as a word'), '');
+  assert.equal(fatalCliStderr(CAPACITY_LINE), CAPACITY_LINE);
+  assert.equal(fatalCliStderr('Insufficient credits: 402'), 'Insufficient credits: 402');
+  for (const text of ['resource-exhausted', '429 resource-exhausted', 'model is currently unavailable', 'quota status unavailable']) {
+    assert.equal(classifyGrokFailure(text).retryable, false, text);
+  }
+  assert.equal(classifyGrokFailure('resource-exhausted: quota exceeded; model is at capacity').errorType, 'quota');
+  assert.equal(classifyGrokFailure('401 unauthorized; service overloaded').errorType, 'auth');
+  assert.equal(fatalCliStderr('API error (status 429 Too Many Requests):', { completeOnly: true }), '');
+  assert.equal(fatalCliStderr(CAPACITY_LINE + '\n', { completeOnly: true }), CAPACITY_LINE);
+});
+
+test('Grok：普通 stderr 不中断；拥堵可重试，单纯 429 不当成额度', async () => {
+  for (const side of [false, true]) {
+    process.env.FAKE_GROK_SCENARIO = 'stderr-noise';
+    const ok = await start(side ? { side: true } : {}).done;
+    assert.equal(ok.ok, true, side ? 'side' : 'main');
+    assert.match(ok.text, /做完了/);
+    assert.equal(ok.retryable, undefined);
+  }
+  for (const side of [false, true]) {
+    process.env.FAKE_GROK_SCENARIO = 'capacity-stderr';
+    const capacity = await start(side ? { side: true } : {}).done;
+    assert.equal(capacity.ok, false, side ? 'side' : 'main');
+    assert.equal(capacity.errorType, 'model_capacity');
+    assert.equal(capacity.retryable, true);
+    assert.match(capacity.error, /排不上/);
+    assert.doesNotMatch(capacity.error, /额度/);
+    process.env.FAKE_GROK_SCENARIO = 'rate-stderr';
+    const rate = await start(side ? { side: true } : {}).done;
+    assert.equal(rate.ok, false);
+    assert.equal(rate.errorType, 'rate_limit');
+    assert.equal(rate.retryable, false);
+    assert.match(rate.error, /暂时受限/);
+    assert.doesNotMatch(rate.error, /额度/);
+  }
+});
+
+test('联合群忘掉记忆和删群会清掉联合目录里的 Grok', async () => {
+  const { Store } = await import('../lib/store.js');
+  const { Hub } = await import('../lib/hub.js');
+  const { prepareJointRoom, jointEngineHome } = await import('../lib/joint-discussion.js');
+  const store = new Store();
+  const hub = new Hub(store, { run: () => ({ done: Promise.resolve({ ok: true }), kill() {} }) });
+  const created = store.createRoom({ name: '联合', members: ['grok'], jointDiscussion: true });
+  const prepared = prepareJointRoom(store.getRoom(created.id), 'grok', 'grok');
+  const home = jointEngineHome(prepared, 'grok');
+  fs.writeFileSync(path.join(home, 'memory.txt'), 'keep');
+  hub.clearRoom(created.id);
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(fs.existsSync(path.join(home, 'memory.txt')), true);
+  hub.clearRoom(created.id, true);
+  const waitGone = async (file) => {
+    const deadline = Date.now() + 2000;
+    while (fs.existsSync(file) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(fs.existsSync(file), false);
+  };
+  await waitGone(path.join(home, 'memory.txt'));
+  const created2 = store.createRoom({ name: '联合2', members: ['grok'], jointDiscussion: true });
+  const prepared2 = prepareJointRoom(store.getRoom(created2.id), 'grok', 'grok');
+  const home2 = jointEngineHome(prepared2, 'grok');
+  fs.writeFileSync(path.join(home2, 'memory.txt'), 'gone');
+  const stored = store.getRoom(created2.id);
+  assert.equal(stored.jointSessionDir, undefined);
+  assert.equal(stored.jointDiscussion, true);
+  hub.removeGrok(stored);
+  await waitGone(path.join(home2, 'memory.txt'));
+});
+
+test('Grok 拥堵原因跨 stderr 分片或放在 RPC 错误对象中时仍正确标记', async () => {
+  for (const side of [false, true]) {
+    process.env.FAKE_GROK_SCENARIO = 'capacity-split-stderr';
+    const result = await start(side ? { side: true } : {}).done;
+    assert.equal(result.ok, false);
+    assert.equal(result.errorType, 'model_capacity');
+    assert.equal(result.retryable, true);
+  }
+  process.env.FAKE_GROK_SCENARIO = 'capacity-rpc';
+  const result = await start().done;
+  assert.equal(result.errorType, 'model_capacity');
+  assert.equal(result.retryable, true);
+});
+
+test('联合群清理会先停止真实假进程，再删除原路径的会话目录', async () => {
+  const { prepareJointRoom, jointEngineHome } = await import('../lib/joint-discussion.js');
+  const stored = { ...room, id: 'joint-running-cleanup', jointDiscussion: true };
+  const prepared = prepareJointRoom(stored, 'grok', 'grok');
+  const home = jointEngineHome(prepared, 'grok');
+  process.env.FAKE_GROK_SCENARIO = 'hang';
+  const running = start({ room: prepared });
+  try {
+    await until(() => running.steps.length > 0);
+    await removeGrokHome(stored);
+    let timer;
+    const result = await Promise.race([running.done, new Promise((_, reject) => { timer = setTimeout(() => reject(Error('联合群进程未停止')), 2000); })]).finally(() => clearTimeout(timer));
+    assert.equal(result.ok, false);
+    assert.equal(fs.existsSync(home), false);
+  } finally { running.kill(); await running.done; }
+});
+
+test('Grok 失败退出保留普通 stderr 原因，但不凭普通末行启动自动重试', async () => {
+  for (const side of [false, true]) {
+    process.env.FAKE_GROK_SCENARIO = 'sandbox-exit';
+    const sandbox = await start(side ? { side: true } : {}).done;
+    assert.equal(sandbox.ok, false);
+    assert.equal(sandbox.errorType, 'sandbox');
+    assert.match(sandbox.error, /切换权限/);
+    assert.equal(sandbox.retryable, false);
+    process.env.FAKE_GROK_SCENARIO = 'capacity-unprefixed-exit';
+    const unprefixed = await start(side ? { side: true } : {}).done;
+    assert.match(unprefixed.error, /排不上/);
+    assert.equal(unprefixed.retryable, false);
+  }
+});
+
+test('Grok 的中英文已翻译错误再次分类时保持相同类型', async () => {
+  const { setLang, getLang } = await import('../lib/i18n.js');
+  const previous = getLang();
+  try {
+    for (const lang of ['zh', 'en']) {
+      setLang(lang);
+      for (const [raw, type] of [[CAPACITY_LINE, 'model_capacity'], ['429', 'rate_limit'], ['Insufficient credits: 402', 'quota'], ['401 unauthorized', 'auth'], ['sandbox profile differs from existing session', 'sandbox']]) {
+        const first = classifyGrokFailure(raw), second = classifyGrokFailure(first.error);
+        assert.equal(second.errorType, type, lang + ': ' + raw);
+        assert.equal(second.retryable, type === 'model_capacity');
+      }
+    }
+  } finally { setLang(previous); }
 });

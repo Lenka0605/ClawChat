@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clawchat-codex-rpc-'));
@@ -676,4 +676,130 @@ test('Windows 升级恢复：健康成功才清标记；失败时在隔离仓库
   assert.equal(success.ok, true);
   assert.equal(fs.existsSync(pending), false);
   assert.equal(git('rev-parse', 'HEAD'), from);
+});
+
+test('健康检查按这一次的目标提交核对，对不上不当成升级成功', async () => {
+  const { healthMatches, restartServer } = await import('../windows/restart.js');
+  const from = 'a'.repeat(40), to = 'b'.repeat(40);
+  assert.equal(healthMatches({ ok: true, commit: to }), true);
+  assert.equal(healthMatches({ ok: true, commit: to }, { commit: to }), true);
+  assert.equal(healthMatches({ ok: true, commit: from }, { commit: to }), false);
+  assert.equal(healthMatches({ ok: false, commit: to }, { commit: to }), false);
+  assert.equal(healthMatches(null), false);
+  const dataDir = path.join(root, 'restart-health-match');
+  fs.mkdirSync(dataDir);
+  const pending = path.join(dataDir, 'update-prev.json');
+  fs.writeFileSync(pending, JSON.stringify({ from, to }));
+  const asks = [];
+  let clock = 0, starts = 0;
+  const matched = await restartServer({
+    root, dataDir, healthTimeout: 30, exitTimeout: 20, now: () => clock, sleep: async (ms) => { clock += ms; },
+    alive: async (_t, expect) => { asks.push(expect?.commit || ''); return expect?.commit === to; },
+    startServer() { starts++; return { stop: async () => true }; },
+    showError() {},
+    async git() { throw new Error('升级目标已对上，不应该读仓库'); },
+  });
+  assert.deepEqual(matched, { ok: true });
+  assert.deepEqual(asks.filter(Boolean), [to]);
+  assert.equal(starts, 1);
+  assert.equal(fs.existsSync(pending), false);
+
+  const missDir = path.join(root, 'restart-health-miss');
+  fs.mkdirSync(missDir);
+  const missPending = path.join(missDir, 'update-prev.json');
+  fs.writeFileSync(missPending, JSON.stringify({ from, to }));
+  const seen = [];
+  clock = 0; starts = 0;
+  const missed = await restartServer({
+    root, dataDir: missDir, healthTimeout: 30, exitTimeout: 20, now: () => clock, sleep: async (ms) => { clock += ms; },
+    alive: async (_t, expect) => { seen.push(expect?.commit || ''); return false; },
+    startServer() { starts++; return { stop: async () => true, error: '提交对不上' }; },
+    showError() {},
+    async git(_root, args) {
+      if (args[0] === 'status') return { ok: true, out: ' M windows/launch.js' };
+      if (args[0] === 'rev-parse') return { ok: true, out: to };
+      return { ok: true, out: '' };
+    },
+  });
+  assert.equal(missed.ok, false);
+  assert.deepEqual(seen.filter(Boolean), [to]);
+  assert.equal(fs.existsSync(missPending), true);
+  assert.equal(starts, 1);
+});
+
+test('回退留下无关未跟踪文件，拒绝覆盖冲突路径', async () => {
+  const { restartServer } = await import('../windows/restart.js');
+  const gitOf = (repo, ...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  const setup = (name) => {
+    const repo = path.join(root, name);
+    fs.mkdirSync(repo);
+    const git = (...args) => gitOf(repo, ...args);
+    git('init', '-q');
+    const commit = (message) => {
+      git('add', '-A');
+      git('-c', 'user.name=假测试', '-c', 'user.email=test@example.invalid', 'commit', '-qm', message);
+      return git('rev-parse', 'HEAD');
+    };
+    return { repo, git, commit };
+  };
+  const roll = async (repo, dataName, from, to, recover) => {
+    const dataDir = path.join(root, dataName);
+    fs.mkdirSync(dataDir);
+    const pending = path.join(dataDir, 'update-prev.json');
+    fs.writeFileSync(pending, JSON.stringify({ from, to }));
+    let clock = 0, starts = 0;
+    const result = await restartServer({
+      root: repo, dataDir, healthTimeout: 30, exitTimeout: 20, now: () => clock, sleep: async (ms) => { clock += ms; },
+      alive: async () => recover && starts >= 2, showError() {},
+      startServer() { starts++; return { stop: async () => true, error: '新版本没起来' }; },
+    });
+    return { result, pending, starts };
+  };
+
+  const safe = setup('rollback-unrelated');
+  fs.writeFileSync(path.join(safe.repo, '.gitignore'), 'windows/node-path.txt\n');
+  fs.writeFileSync(path.join(safe.repo, 'version.txt'), 'old');
+  const safeFrom = safe.commit('old');
+  fs.writeFileSync(path.join(safe.repo, 'version.txt'), 'new');
+  const safeTo = safe.commit('new');
+  fs.writeFileSync(path.join(safe.repo, 'notes.txt'), 'leave-me');
+  fs.mkdirSync(path.join(safe.repo, 'windows'));
+  fs.writeFileSync(path.join(safe.repo, 'windows/node-path.txt'), 'local');
+  const kept = await roll(safe.repo, 'rollback-unrelated-data', safeFrom, safeTo, true);
+  assert.equal(kept.result.rolledBack, true);
+  assert.equal(safe.git('rev-parse', 'HEAD'), safeFrom);
+  assert.equal(fs.readFileSync(path.join(safe.repo, 'version.txt'), 'utf8'), 'old');
+  assert.equal(fs.readFileSync(path.join(safe.repo, 'notes.txt'), 'utf8'), 'leave-me');
+  assert.equal(fs.readFileSync(path.join(safe.repo, 'windows/node-path.txt'), 'utf8'), 'local');
+  assert.equal(fs.existsSync(kept.pending), false);
+
+  const block = setup('rollback-clobber');
+  fs.writeFileSync(path.join(block.repo, 'version.txt'), 'old');
+  fs.writeFileSync(path.join(block.repo, 'secret.txt'), 'tracked-old');
+  fs.writeFileSync(path.join(block.repo, 'slot'), 'file');
+  fs.writeFileSync(path.join(block.repo, 'ignored-block.txt'), 'tracked-ignored');
+  const blockFrom = block.commit('old-with-files');
+  fs.writeFileSync(path.join(block.repo, '.gitignore'), 'ignored-block.txt\n');
+  fs.rmSync(path.join(block.repo, 'secret.txt'));
+  fs.rmSync(path.join(block.repo, 'slot'));
+  fs.rmSync(path.join(block.repo, 'ignored-block.txt'));
+  fs.writeFileSync(path.join(block.repo, 'version.txt'), 'new');
+  const blockTo = block.commit('new-deleted');
+  fs.writeFileSync(path.join(block.repo, 'secret.txt'), 'do-not-clobber');
+  fs.mkdirSync(path.join(block.repo, 'slot'));
+  fs.writeFileSync(path.join(block.repo, 'slot/inside.txt'), 'dir');
+  fs.writeFileSync(path.join(block.repo, 'ignored-block.txt'), 'ignored-keep');
+  const blocked = await roll(block.repo, 'rollback-clobber-data', blockFrom, blockTo, false);
+  assert.equal(blocked.result.ok, false);
+  assert.equal(blocked.result.rolledBack, undefined);
+  assert.equal(block.git('rev-parse', 'HEAD'), blockTo);
+  assert.equal(fs.readFileSync(path.join(block.repo, 'secret.txt'), 'utf8'), 'do-not-clobber');
+  assert.equal(fs.readFileSync(path.join(block.repo, 'slot/inside.txt'), 'utf8'), 'dir');
+  assert.equal(fs.readFileSync(path.join(block.repo, 'ignored-block.txt'), 'utf8'), 'ignored-keep');
+  assert.equal(fs.existsSync(blocked.pending), true);
+
+  const guard = fileURLToPath(new URL('../scripts/update-guard.sh', import.meta.url));
+  const verdict = (repo, from) => execFileSync('bash', ['-c', 'ROOT="$1"; CLAWCHAT_DATA="$1"; source "$2"; if rollback_unsafe "$3"; then echo blocked; else echo safe; fi', 'bash', repo, guard, from], { encoding: 'utf8' }).trim();
+  assert.equal(verdict(safe.repo, safeFrom), 'safe');
+  assert.equal(verdict(block.repo, blockFrom), 'blocked');
 });

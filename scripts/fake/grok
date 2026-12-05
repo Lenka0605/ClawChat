@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
+const CAPACITY_LINE = 'API error (status 429 Too Many Requests): resource-exhausted: The model is currently at capacity due to high demand. Please try again in a few minutes, or use a higher service tier for priority processing: https://docs.x.ai/developers/advanced-api-usage/priority-processing';
 const args = process.argv.slice(2);
 const arg = (flag) => args[args.indexOf(flag) + 1];
 const home = process.env.GROK_HOME;
@@ -72,6 +73,29 @@ if (args[0] === 'agent' && args.includes('stdio')) {
       process.stderr.write('Insufficient credits: 402\n');
       return;
     }
+    if (scenario === 'capacity-stderr') {
+      process.stderr.write(CAPACITY_LINE + '\n');
+      return;
+    }
+    if (scenario === 'capacity-split-stderr') {
+      const prefix = 'API error (status 429 Too Many Requests):';
+      process.stderr.write(prefix);
+      setTimeout(() => process.stderr.write(CAPACITY_LINE.slice(prefix.length) + '\n'), 50);
+      return;
+    }
+    if (scenario === 'capacity-rpc') {
+      send({ id: msg.id, error: { code: -32000, message: 'request failed', data: { message: 'The model is currently at capacity due to high demand' } } });
+      return;
+    }
+    if (['sandbox-exit', 'capacity-unprefixed-exit'].includes(scenario)) {
+      process.stderr.write(scenario === 'sandbox-exit' ? 'Error: sandbox profile differs from existing session\n' : 'The model is currently at capacity\n');
+      process.exit(1);
+    }
+    if (scenario === 'rate-stderr') {
+      process.stderr.write('429\n');
+      return;
+    }
+    if (scenario === 'stderr-noise') process.stderr.write('HTTP 401 while the notes mention quota as a word\n');
     if (scenario === 'crash') process.exit(2);
     if (scenario === 'no-result') process.exit(0);
     await new Promise((r) => setTimeout(r, 1000 * Number(process.env.FAKE_GROK_SECS ?? process.env.FAKE_SECS ?? 0.05)));
@@ -196,7 +220,22 @@ if (scenario === 'quota') {
 } else if (scenario === 'quota-stderr') {
   process.stderr.write('Insufficient credits: 402\n');
   setInterval(() => {}, 1000);
+} else if (scenario === 'capacity-stderr') {
+  process.stderr.write(CAPACITY_LINE + '\n');
+  setInterval(() => {}, 1000);
+} else if (scenario === 'capacity-split-stderr') {
+  const prefix = 'API error (status 429 Too Many Requests):';
+  process.stderr.write(prefix);
+  setTimeout(() => process.stderr.write(CAPACITY_LINE.slice(prefix.length) + '\n'), 50);
+  setInterval(() => {}, 1000);
+} else if (scenario === 'rate-stderr') {
+  process.stderr.write('429\n');
+  setInterval(() => {}, 1000);
+} else if (['sandbox-exit', 'capacity-unprefixed-exit'].includes(scenario)) {
+  process.stderr.write(scenario === 'sandbox-exit' ? 'Error: sandbox profile differs from existing session\n' : 'The model is currently at capacity\n');
+  process.exit(1);
 } else {
+  if (scenario === 'stderr-noise') process.stderr.write('HTTP 401 while the notes mention quota as a word\n');
   const sourceId = args.includes('--resume') ? arg('--resume') : null;
   const id = args.includes('--session-id') ? arg('--session-id') : sourceId || crypto.randomUUID();
   const dir = path.join(home, 'sessions', 'fake-workspace', id);

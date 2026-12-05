@@ -26,9 +26,18 @@ export async function createBackend({ root, dataDir = process.env.CLAWCHAT_HOME 
   const get = async (url) => {
     try { const r = await fetch(base + url, { signal: AbortSignal.timeout(1200) }); return r.ok ? await r.json() : null; } catch { return null; }
   };
-  const alive = async () => {
+  const pendingCommit = () => {
+    try {
+      const prev = JSON.parse(fs.readFileSync(path.join(dataDir, 'update-prev.json'), 'utf8'));
+      const hash = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
+      if (hash.test(prev.from || '') && hash.test(prev.to || '') && prev.from !== prev.to) return prev.to;
+    } catch {}
+    return '';
+  };
+  const alive = async (_timeout, expect) => {
     const h = await get('/api/health');
     if (h?.ok !== true || !Object.hasOwn(h, 'commit')) return false;
+    if (expect?.commit && h.commit !== expect.commit) return false;
     const app = await get('/api/app');
     return !!app && /^\d+\.\d+\.\d+/.test(app.version || '') && typeof app.dataDir === 'string' && samePath(app.dataDir, dataDir);
   };
@@ -75,7 +84,8 @@ export async function createBackend({ root, dataDir = process.env.CLAWCHAT_HOME 
     emit(stopped ? { type: 'stopped' } : { type: 'error', message: '后台仍未退出，请查看 server.log / Backend did not stop; check server.log' });
     return stopped;
   };
-  if (!(await alive())) {
+  const expectTo = pendingCommit();
+  if (!(await alive(undefined, expectTo ? { commit: expectTo } : undefined))) {
     if (!(await isStopped())) throw Error('7317 端口已被其他服务占用，未结束任何进程 / Port 7317 is occupied; no process was stopped');
     const launch = restart || (await import(pathToFileURL(path.join(root, 'windows/restart.js')).href)).restartServer;
     let error = '';
@@ -88,6 +98,9 @@ export async function createBackend({ root, dataDir = process.env.CLAWCHAT_HOME 
       if (!(await cleanup())) err.cleanup = cleanup;
       throw err;
     }
+  } else if (expectTo && pendingCommit() === expectTo) {
+    // 已运行的服务已通过目标提交核验，与 restartServer 启动成功使用同一清理规则。
+    fs.rmSync(path.join(dataDir, 'update-prev.json'), { force: true });
   }
   emit({ type: 'ready', url: base, root, dataDir });
   // 服务自己发出“退出”：同步关外壳；升级导致的断线不当成退出。
