@@ -740,8 +740,10 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 #composer > .companions { position: relative; z-index: 1; padding-inline: var(--composer-px); pointer-events: none; }
 /* 输入区主体容器：毛玻璃保护层铺在快捷栏、引用栏、附件区、看图提示和输入框背后，
    自动跟随高度伸缩，上边缘柔和渐隐（仿 Apple 滚动边缘效果），不遮挡上方像素伙伴 */
-.composer-dock { position: relative; padding: 0 var(--composer-px) var(--composer-pb); pointer-events: none; }
-.composer-dock > * { pointer-events: auto; }
+#composer > .composer-dock { position: relative; padding: 0 var(--composer-px) var(--composer-pb); pointer-events: none; }
+#composer > .composer-dock > * { pointer-events: auto; }
+#composer > .composer-dock > .attachments { pointer-events: none; }
+#composer > .composer-dock > .attachments > * { pointer-events: auto; }
 .composer-dock::before {
   content: ""; position: absolute; left: 0; right: 0; top: -22px; bottom: 0; z-index: -1; pointer-events: none;
   background: linear-gradient(
