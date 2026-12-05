@@ -129,6 +129,48 @@ test('BUG-2：detectGemini 未完成前 agyState.version 为 null 时按需探�
     assert.equal(rOld.ok, false);
     assert.match(rOld.error, /1\.0\.16/);
     assert.match(rOld.error, /agy update/);
+
+    // 异步不阻塞主线程：假 CLI 延迟 300ms 时，runAntigravity 必须立即返回且不阻塞 20ms 定时器
+    const slowBin = makeFakeBin(path.join(root, 'agy-slow'), 'agy', `if (process.argv.includes('--version')) { setTimeout(() => { console.log('1.5.0-slow'); process.exit(0); }, 300); }`);
+    agyState.version = null;
+    let heartbeat = false;
+    const hb = setTimeout(() => { heartbeat = true; }, 20);
+    const t0 = performance.now();
+    const hSlow = runAntigravity({ room, prompt: '异步探测' }, {
+      which: () => slowBin,
+      spawnJsonl(_bin, _args, { onEvent }) {
+        return {
+          kill() {}, end() {},
+          done: Promise.resolve().then(() => {
+            onEvent({ event: 'init', conversation_id: 'boot-slow', init: { model: 'gemini-3.8-flash-medium' } });
+            onEvent({ event: 'result', result: { conversation_id: 'boot-slow', status: 'SUCCESS', response: '异步放行' } });
+            return { code: 0, stderr: '' };
+          }),
+        };
+      },
+    });
+    const syncMs = performance.now() - t0;
+    assert.ok(syncMs < 150, `版本探测不得阻塞主线程（实际耗时 ${Math.round(syncMs)}ms）`);
+    assert.equal(hSlow.steer('探测期插话'), false, '探测未完成时插话返回 false 由 hub 排队');
+    const rSlow = await hSlow.done;
+    clearTimeout(hb);
+    assert.equal(heartbeat, true, '等待版本探测期间事件循环定时器必须能正常执行');
+    assert.equal(rSlow.ok, true, rSlow.error);
+    assert.equal(rSlow.text, '异步放行');
+
+    // 等待探测期间被停止：立刻中止探测、不启动正式进程，返回已停止
+    agyState.version = null;
+    let spawnedFormal = false;
+    const hStop = runAntigravity({ room, prompt: '探测中被停' }, {
+      which: () => slowBin,
+      spawnJsonl() { spawnedFormal = true; throw new Error('探测期间已停止，不应启动正式进程'); },
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    hStop.kill();
+    const rStop = await hStop.done;
+    assert.equal(rStop.ok, false);
+    assert.match(rStop.error, /已停止/);
+    assert.equal(spawnedFormal, false);
   } finally {
     agyState.version = prev;
   }
@@ -219,6 +261,46 @@ test('BUG-3 & BUG-4：转接器拼接分片工具名、拒绝空工具名，并�
     assert.equal(rExplicit.status, 200);
     assert.ok(!rExplicit.events.some((e) => e.type === 'error'));
     assert.deepEqual(rExplicit.events.filter((e) => e.delta?.type === 'input_json_delta').map((e) => JSON.parse(e.delta.partial_json)), [{ cmd: 'ls' }, { path: '/a' }]);
+
+    // 5) 上游索引与内部槽号隔离：b 因重复 index:0 新开条目，随后 c 使用上游 index:1，c 的无 id 分片绝不能串写进 b
+    script = (_req, res) => sse(res, [
+      delta({ tool_calls: [{ index: 0, id: 'a', function: { name: 'Read', arguments: '{}' } }] }),
+      delta({ tool_calls: [{ index: 0, id: 'b', function: { name: 'Bash', arguments: '{"command":' } }] }),
+      delta({ tool_calls: [{ index: 1, id: 'c', function: { name: 'Read', arguments: '{"file_path":' } }] }),
+      delta({ tool_calls: [{ index: 1, function: { arguments: '"/tmp/from-c"}' } }] }),
+      delta({ tool_calls: [{ index: 1, id: 'c', function: { arguments: '"/tmp/explicit-c"}' } }] }),
+      delta({}, 'tool_calls'),
+    ]);
+    const rCross = await call({ stream: false });
+    assert.equal(rCross.status, 502, 'b 未闭合且 c 参数损坏，整轮必须拒绝而不能串写给 b');
+    assert.ok(!rCross.text.includes('"tool_use"'));
+
+    // 6) 上游索引独立映射：b 因重复 index:0 独立建槽且自身完整，c(index:1) 的无 id 后续分片精确归属 c
+    script = (_req, res) => sse(res, [
+      delta({ tool_calls: [{ index: 0, id: 'a', function: { name: 'Read', arguments: '{}' } }] }),
+      delta({ tool_calls: [{ index: 0, id: 'b', function: { name: 'Bash', arguments: '{"command":"ls"}' } }] }),
+      delta({ tool_calls: [{ index: 1, id: 'c', function: { name: 'Read', arguments: '{"file_path":' } }] }),
+      delta({ tool_calls: [{ index: 1, function: { arguments: '"/tmp/from-c"}' } }] }),
+      delta({}, 'tool_calls'),
+    ]);
+    const rIsolated = await call();
+    assert.equal(rIsolated.status, 200);
+    assert.ok(!rIsolated.events.some((e) => e.type === 'error'));
+    assert.deepEqual(
+      rIsolated.events.filter((e) => e.delta?.type === 'input_json_delta').map((e) => JSON.parse(e.delta.partial_json)),
+      [{}, { command: 'ls' }, { file_path: '/tmp/from-c' }],
+    );
+
+    // 7) 已有 index 冲突后出现既无 id 也无 index 的分片：直接拒绝
+    script = (_req, res) => sse(res, [
+      delta({ tool_calls: [{ index: 0, id: 'a', function: { name: 'Read', arguments: '{}' } }] }),
+      delta({ tool_calls: [{ index: 0, id: 'b', function: { name: 'Bash', arguments: '{"command":"ls"}' } }] }),
+      delta({ tool_calls: [{ function: { arguments: ' ' } }] }),
+      delta({}, 'tool_calls'),
+    ]);
+    const rNoIdNoIdx = await call();
+    assert.equal(rNoIdNoIdx.status, 502);
+    assert.match(rNoIdNoIdx.text, /序号冲突/);
   } finally {
     stopApiBridge();
     upstream.close();
