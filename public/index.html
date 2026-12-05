@@ -129,50 +129,52 @@
         </button>
 
         <footer id="composer">
-          <div class="composer-tools">
-            <span id="group-tools">
-              <button class="chip mention-chip" data-mention="Claude" data-who="claude" title="@Claude"><span class="avatar av-claude"></span><span class="chip-name">@Claude</span></button>
-              <button class="chip mention-chip" data-mention="ChatGPT" data-who="gpt" title="@ChatGPT"><span class="avatar av-gpt"></span><span class="chip-name">@ChatGPT</span></button>
-              <button class="chip mention-chip" data-mention="DeepSeek" data-who="deepseek" title="@DeepSeek"><span class="avatar av-deepseek"></span><span class="chip-name">@DeepSeek</span></button>
-              <button class="chip mention-chip" data-mention="GLM" data-who="glm" title="@GLM"><span class="avatar av-glm"></span><span class="chip-name">@GLM</span></button>
-              <button class="chip mention-chip" data-mention="Gemini" data-who="gemini" title="@Gemini"><span class="avatar av-gemini"></span><span class="chip-name">@Gemini</span></button>
-              <button class="chip mention-chip" data-mention="Grok" data-who="grok" title="@Grok"><span class="avatar av-grok"></span><span class="chip-name">@Grok</span></button>
-              <button class="chip mention-chip" data-mention="Cursor" data-who="cursor" title="@Cursor"><span class="avatar av-cursor"></span><span class="chip-name">@Cursor</span></button>
-              <button class="chip mention-chip" data-mention="API" data-who="api" title="@API"><span class="avatar av-api"></span><span class="chip-name">@API</span></button>
-              <button class="chip mention-chip" data-mention="所有人" title="@所有人"><span class="chip-stack" id="mention-all-icons"></span><span class="chip-name">@所有人</span></button>
-            </span>
-            <label class="target" title="不 @ 人或者 @所有人 时，大家怎么接"><span class="target-label">不 @ 时</span>
-              <select id="default-target"></select>
-            </label>
-            <span id="reply-target-note" class="reply-target-note" hidden></span>
-            <span class="spacer"></span>
-            <span id="stop-controls" class="stop-controls" hidden></span>
-          </div>
-          <div id="reply-bar" class="reply-bar" hidden>
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
-            <div class="reply-text"><b id="reply-who"></b><span id="reply-snippet"></span></div>
-            <small id="reply-hint"></small>
-            <button id="btn-reply-cancel" class="reply-cancel" title="取消回复（Esc）" aria-label="取消回复">
-              <svg viewBox="0 0 12 12" width="9" height="9"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-            </button>
-          </div>
-          <div id="attachments" class="attachments" hidden></div>
-          <div id="vision-hint" class="vision-hint" hidden></div>
-          <div class="composer-row">
-            <button id="btn-image" class="round-btn" title="发送图片（也可以直接粘贴或拖进来）" aria-label="发送图片">
-              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3"/><circle cx="9" cy="10" r="1.6" fill="currentColor" stroke="none"/><path d="m4 17.5 5-5 4 4 2.5-2.5 4.5 4.5"/></svg>
-            </button>
-            <input id="file-input" type="file" accept="image/*,.heic,.heif" multiple hidden>
-            <button id="btn-at" class="round-btn at-btn" title="提到谁（@）" aria-label="提到谁">@</button>
-            <div class="input-wrap">
-              <div id="input-mirror" class="input-mirror" aria-hidden="true" hidden></div>
-              <textarea id="input" rows="1" placeholder="说点什么…"></textarea>
-              <div id="mention-menu" class="mention-menu" role="listbox" hidden></div>
+          <div class="composer-dock">
+            <div class="composer-tools">
+              <span id="group-tools">
+                <button class="chip mention-chip" data-mention="Claude" data-who="claude" title="@Claude"><span class="avatar av-claude"></span><span class="chip-name">@Claude</span></button>
+                <button class="chip mention-chip" data-mention="ChatGPT" data-who="gpt" title="@ChatGPT"><span class="avatar av-gpt"></span><span class="chip-name">@ChatGPT</span></button>
+                <button class="chip mention-chip" data-mention="DeepSeek" data-who="deepseek" title="@DeepSeek"><span class="avatar av-deepseek"></span><span class="chip-name">@DeepSeek</span></button>
+                <button class="chip mention-chip" data-mention="GLM" data-who="glm" title="@GLM"><span class="avatar av-glm"></span><span class="chip-name">@GLM</span></button>
+                <button class="chip mention-chip" data-mention="Gemini" data-who="gemini" title="@Gemini"><span class="avatar av-gemini"></span><span class="chip-name">@Gemini</span></button>
+                <button class="chip mention-chip" data-mention="Grok" data-who="grok" title="@Grok"><span class="avatar av-grok"></span><span class="chip-name">@Grok</span></button>
+                <button class="chip mention-chip" data-mention="Cursor" data-who="cursor" title="@Cursor"><span class="avatar av-cursor"></span><span class="chip-name">@Cursor</span></button>
+                <button class="chip mention-chip" data-mention="API" data-who="api" title="@API"><span class="avatar av-api"></span><span class="chip-name">@API</span></button>
+                <button class="chip mention-chip" data-mention="所有人" title="@所有人"><span class="chip-stack" id="mention-all-icons"></span><span class="chip-name">@所有人</span></button>
+              </span>
+              <label class="target" title="不 @ 人或者 @所有人 时，大家怎么接"><span class="target-label">不 @ 时</span>
+                <select id="default-target"></select>
+              </label>
+              <span id="reply-target-note" class="reply-target-note" hidden></span>
+              <span class="spacer"></span>
+              <span id="stop-controls" class="stop-controls" hidden></span>
             </div>
-            <button id="btn-send" class="send-btn" disabled title="发送（Enter）" aria-label="发送">
-              <svg class="send-arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>
-              <svg class="send-stop" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2.2" fill="currentColor"/></svg>
-            </button>
+            <div id="reply-bar" class="reply-bar" hidden>
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+              <div class="reply-text"><b id="reply-who"></b><span id="reply-snippet"></span></div>
+              <small id="reply-hint"></small>
+              <button id="btn-reply-cancel" class="reply-cancel" title="取消回复（Esc）" aria-label="取消回复">
+                <svg viewBox="0 0 12 12" width="9" height="9"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+              </button>
+            </div>
+            <div id="attachments" class="attachments" hidden></div>
+            <div id="vision-hint" class="vision-hint" hidden></div>
+            <div class="composer-row">
+              <button id="btn-image" class="round-btn" title="发送图片（也可以直接粘贴或拖进来）" aria-label="发送图片">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3"/><circle cx="9" cy="10" r="1.6" fill="currentColor" stroke="none"/><path d="m4 17.5 5-5 4 4 2.5-2.5 4.5 4.5"/></svg>
+              </button>
+              <input id="file-input" type="file" accept="image/*,.heic,.heif" multiple hidden>
+              <button id="btn-at" class="round-btn at-btn" title="提到谁（@）" aria-label="提到谁">@</button>
+              <div class="input-wrap">
+                <div id="input-mirror" class="input-mirror" aria-hidden="true" hidden></div>
+                <textarea id="input" rows="1" placeholder="说点什么…"></textarea>
+                <div id="mention-menu" class="mention-menu" role="listbox" hidden></div>
+              </div>
+              <button id="btn-send" class="send-btn" disabled title="发送（Enter）" aria-label="发送">
+                <svg class="send-arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg>
+                <svg class="send-stop" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2.2" fill="currentColor"/></svg>
+              </button>
+            </div>
           </div>
           <div id="at-panel" class="at-panel" hidden></div>
         </footer>
