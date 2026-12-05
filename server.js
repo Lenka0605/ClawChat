@@ -1,3 +1,4 @@
+import { checkEngineUpdates } from './lib/engine-updates.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1051,6 +1052,9 @@ async function api(req, res, url, access = 'local') {
       openPath(DATA_DIR);
       return send(res, 200, { ok: true });
     }
+  }
+  if (method === 'GET' && parts[0] === 'engines' && parts[1] === 'updates' && parts.length === 2) {
+    return send(res, 200, await checkEngineUpdates(engines, { force: url.searchParams.get('force') === '1' }));
   }
   if (method === 'POST' && parts[0] === 'engines' && parts[1] === 'refresh') {
     if (Date.now() - refreshedAt > 30 * 1000) await refreshEngines(); // 最多 30 秒查一次

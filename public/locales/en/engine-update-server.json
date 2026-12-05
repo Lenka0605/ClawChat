@@ -1,0 +1,10 @@
+{
+  "程序信息尚未就绪，请稍后重试": "Program information is not ready yet. Try again shortly.",
+  "尚未安装这个程序": "This program is not installed.",
+  "当前程序没有可用的官方版本来源": "No official version source is available for this program.",
+  "无法识别当前程序版本，请刷新程序列表后重试": "The installed version could not be recognized. Refresh the program list and try again.",
+  "当前构建与官方版本无法可靠比较": "The installed build cannot be reliably compared with the official version.",
+  "检查官方版本超时，请稍后重试": "The official version check timed out. Try again later.",
+  "官方版本信息格式无法识别，请稍后重试": "The official version information could not be recognized. Try again later.",
+  "暂时无法连接官方版本服务，请稍后重试": "The official version service is temporarily unavailable. Try again later."
+}
