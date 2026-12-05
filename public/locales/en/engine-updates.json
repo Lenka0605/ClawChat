@@ -5,5 +5,22 @@
   "检测到新版本": "Update available",
   "已是最新（{version}）": "Up to date ({version})",
   "已是最新": "Up to date",
-  "暂时无法检查": "Unable to check right now"
+  "暂时无法检查": "Unable to check right now",
+  "目前没有需要更新的程序": "No programs currently need updating",
+  "批量更新启动失败": "Failed to start batch update",
+  "已更新 {n} 项": "{n} updated",
+  "忙碌跳过 {n} 项": "{n} skipped (in use)",
+  "失败 {n} 项": "{n} failed",
+  "批量更新已完成": "Batch update completed",
+  "批量更新完成：{detail}": "Batch update finished: {detail}",
+  "更新中（{done}/{total}）": "Updating ({done}/{total})",
+  "正在准备更新…": "Preparing updates…",
+  "更新全部（{n}）": "Update All ({n})",
+  "正在依次更新程序（{done}/{total}）": "Updating programs ({done}/{total})",
+  "正在更新 {name} · 关闭设置后后台继续": "Updating {name} · Continues in background if closed",
+  "关闭设置后后台继续": "Continues in background if closed",
+  "等待中": "Pending",
+  "忙碌跳过": "Skipped (busy)",
+  "含 DeepSeek、GLM、API": "includes DeepSeek, GLM, API",
+  "收起": "Dismiss"
 }
