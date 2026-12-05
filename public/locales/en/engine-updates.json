@@ -22,5 +22,6 @@
   "等待中": "Pending",
   "忙碌跳过": "Skipped (busy)",
   "含 DeepSeek、GLM、API": "includes DeepSeek, GLM, API",
-  "收起": "Dismiss"
+  "收起": "Dismiss",
+  "之前的批量更新已中断，请查看当前版本后按需重试": "The previous batch update was interrupted. Check current versions and retry if needed"
 }

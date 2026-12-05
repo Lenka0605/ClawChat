@@ -1698,13 +1698,20 @@ function acceptEngineUpdatePayload({ job, engines, allowEmpty = false, fromSse =
   const prev = S.engineUpdateJob;
   if (!job) {
     if (!allowEmpty) return false;
-    if (prev?.status === 'running') return false;
+    // 走到这里已通过 expectedGen === engineUpdateJobGen 校验，确认服务端当前确实无任务（例如服务重启）
+    const wasRunning = prev?.status === 'running';
     engineUpdateJobGen += 1;
     engineUpdateJobInflight = null;
-    if (prev) S.engineUpdateJob = null;
+    S.engineUpdateJob = null;
+    if (engines) applyEngines(engines, { recheck: !wasRunning });
     if ($('#dlg-settings')?.open) {
       renderEngines();
       renderEngineBatch();
+    }
+    if (wasRunning) {
+      renderShell();
+      toast(tr('之前的批量更新已中断，请查看当前版本后按需重试'), 5000);
+      if (enginesPanelVisible()) refreshEngineUpdates(false);
     }
     return true;
   }
