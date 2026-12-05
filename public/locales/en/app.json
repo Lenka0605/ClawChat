@@ -405,5 +405,8 @@
   "下载并安装": "Download & Install",
   "正在下载…": "Downloading…",
   "安装原生窗口失败": "Failed to install the native window",
-  "安装原生窗口": "Install Native Window"
+  "安装原生窗口": "Install Native Window",
+  "模型拥堵，等待自动重试": "Model is congested, waiting to auto-retry",
+  "还剩 {time}": "{time} remaining",
+  "即将重试": "Retrying soon"
 }
