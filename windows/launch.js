@@ -8,7 +8,7 @@ import path from 'node:path';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { restartServer } from './restart.js';
+import { restartServer, healthMatches } from './restart.js';
 import { setLang, getLang, tr } from '../lib/i18n.js';
 import { processGuard } from '../lib/processes.js';
 
@@ -19,10 +19,11 @@ const URL_BASE = `http://127.0.0.1:${PORT}`;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function alive(timeout = 1500) {
+async function alive(timeout = 1500, expect) {
   try {
     const res = await fetch(`${URL_BASE}/api/health`, { signal: AbortSignal.timeout(timeout) });
-    return res.ok && (await res.json()).ok === true;
+    if (!res.ok) return false;
+    return healthMatches(await res.json(), expect);
   } catch {
     return false;
   }

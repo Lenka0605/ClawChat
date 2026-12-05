@@ -75,3 +75,41 @@ test('启动只做了一半就报错时，清理已启动的服务进程',async(
     await assert.rejects(fetch(`http://127.0.0.1:${p}/api/health`,{signal:AbortSignal.timeout(1000)}));
   }finally{fs.rmSync(root,{recursive:true,force:true})}
 });
+
+async function boot(root, dataDir, p) {
+  fs.mkdirSync(dataDir, { recursive: true });
+  const child = spawn(process.execPath, [path.join(root, 'server.js')], { env: { ...process.env, CLAWCHAT_HOME: dataDir, CLAWCHAT_PORT: String(p) }, stdio: 'ignore' });
+  await until(async () => { try { return (await fetch(`http://127.0.0.1:${p}/api/health`)).ok; } catch { return false; } });
+  return child;
+}
+
+test('已运行服务的提交不是升级目标时拒绝接管，回退记录还在', async () => {
+  const root = fixture(), dataDir = path.join(root, 'data'), p = await port();
+  fs.mkdirSync(dataDir);
+  const from = 'c'.repeat(40), to = 'b'.repeat(40);
+  fs.writeFileSync(path.join(dataDir, 'update-prev.json'), JSON.stringify({ from, to }));
+  const child = await boot(root, dataDir, p);
+  try {
+    let restarted = false;
+    await assert.rejects(createBackend({ root, dataDir, port: p, restart() { restarted = true; return { ok: true }; } }), /occupied/);
+    assert.equal(restarted, false);
+    assert.equal(fs.existsSync(path.join(dataDir, 'update-prev.json')), true);
+    assert.equal((await fetch(`http://127.0.0.1:${p}/api/health`)).status, 200);
+  } finally { child.kill(); await new Promise((r) => child.once('exit', r)); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('已运行服务就是升级目标时直接接管，不再重启', async () => {
+  const root = fixture(), dataDir = path.join(root, 'data'), p = await port();
+  fs.mkdirSync(dataDir);
+  const from = 'c'.repeat(40), to = 'a'.repeat(40);
+  fs.writeFileSync(path.join(dataDir, 'update-prev.json'), JSON.stringify({ from, to }));
+  const child = await boot(root, dataDir, p);
+  let backend;
+  try {
+    let restarted = false;
+    backend = await createBackend({ root, dataDir, port: p, restart() { restarted = true; return { ok: true }; } });
+    assert.equal(restarted, false);
+    assert.equal(await backend.alive(), true);
+    assert.equal(fs.existsSync(path.join(dataDir, 'update-prev.json')), false);
+  } finally { await backend?.stop(); if (child.exitCode === null) child.kill(); fs.rmSync(root, { recursive: true, force: true }); }
+});

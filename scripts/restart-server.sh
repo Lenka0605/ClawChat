@@ -11,9 +11,13 @@ PID=$!
 if [ -f "$PREV" ]; then
   if wait_new_version; then
     rm -f "$PREV"
-  elif roll_back; then
+  else
+    from="$(field from)"
     kill "$PID" 2>/dev/null
-    sleep 1
-    "$NODE" server.js &
+    for _ in $(seq 1 10); do rollback_stopped && break; sleep 0.2; done
+    if roll_back; then
+      "$NODE" server.js &
+      wait_commit "$from" || echo "[$(date '+%F %T')] 已经退回旧版本，但健康检查没有对上原来的提交"
+    fi
   fi
 fi
