@@ -30,7 +30,6 @@ ClawChat 里用的图是在下面的角色设计基础上重新制作的小尺�
 
 - **Claude**：Claude Code 终端里那只橙色小怪的像素复绘，数据写在 `public/companion-sprites.js` 里。
 - **Cursor、API**：平滑绘制的小图标，代码画的。
-- 「精致微雕」那一套是 Gemini 原创的像素小机甲，跟随 ClawChat 本身的许可。
 
 ## 来源整理
 

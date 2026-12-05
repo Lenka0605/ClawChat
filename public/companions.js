@@ -7,9 +7,7 @@
 // 只读 app.js 里的 S、currentConv 等全局状态，不改服务端；手机上不显示，免得挡住输入框。
 (() => {
   const KEY_ON = 'clawchat.companions';
-  const KEY_STYLE = 'clawchat.companions.style';
   const KEY_ORDER = 'clawchat.companions.order';
-  const STYLES = ['chibi', 'studio']; // Q 版形象（默认）、精致微雕
   const PX = 20; // 像素造型是 20×20
   const HD = 88; // 高清造型画在 88×88 上，显示成 40 像素，Retina 屏也清楚
   const STATES = ['idle', 'working', 'waiting'];
@@ -22,13 +20,14 @@
     set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
   };
   const enabled = () => store.get(KEY_ON) !== '0'; // 默认打开；老板在设置里关掉才存 '0'
-  const styleId = () => (STYLES.includes(store.get(KEY_STYLE)) ? store.get(KEY_STYLE) : 'chibi');
+  // 只保留 Q 版，清掉旧造型选择；伙伴开关和排序继续沿用。
+  store.set('clawchat.companions.style', null);
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   const narrow = window.matchMedia('(max-width: 600px)');
 
   let box = null; // #companions
   let timer = null;
-  let sig = ''; // 上一次画的「谁、什么状态、什么风格」，变了才重画
+  let sig = ''; // 上一次画的是谁、哪个聊天，变了才重画
   const items = new Map(); // agent -> { el, canvas, ctx, state, frame, at, key }
 
   function savedOrder() {
@@ -40,7 +39,7 @@
 
   // 造型按本体取：Claude2、Claude3 用 Claude 的造型
   function spriteOf(agent) {
-    const all = window.COMPANION_SPRITES?.[styleId()] || {};
+    const all = window.COMPANION_SPRITES?.chibi || {};
     return all[agent] || all[typeof baseOf === 'function' ? baseOf(agent) : agent] || null;
   }
 
@@ -217,7 +216,7 @@
     if (!show) { sig = ''; return; }
     const list = who(conv);
     const states = list.map((a) => stateOf(a, conv));
-    const next = `${styleId()}|${conv.key}|${list.join(',')}`;
+    const next = `${conv.key}|${list.join(',')}`;
     if (next !== sig) {
       sig = next;
       build(list);
@@ -316,17 +315,14 @@
     bindPointer();
     narrow.addEventListener?.('change', sync);
     // 别的窗口改了设置：跟着变
-    window.addEventListener('storage', (e) => { if ([KEY_ON, KEY_STYLE, KEY_ORDER].includes(e.key)) { sig = ''; start(); } });
+    window.addEventListener('storage', (e) => { if ([KEY_ON, KEY_ORDER].includes(e.key)) { sig = ''; start(); } });
     start();
   }
 
   // 给「设置 → 外观」用的开关
   window.clawCompanions = {
-    STYLES,
     enabled,
-    style: styleId,
     setEnabled(on) { store.set(KEY_ON, on ? '1' : '0'); sig = ''; start(); },
-    setStyle(id) { store.set(KEY_STYLE, STYLES.includes(id) ? id : null); sig = ''; start(); },
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);

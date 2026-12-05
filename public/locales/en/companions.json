@@ -2,6 +2,5 @@
   "待命": "Idle",
   "干活中": "Working",
   "等你确认": "Waiting for you",
-  "{name} · {state}（点一下 @ 它，按住左右拖可以换位置）": "{name} · {state} (click to @ them, drag sideways to reorder)",
-  "Q 版形象": "Chibi"
+  "{name} · {state}（点一下 @ 它，按住左右拖可以换位置）": "{name} · {state} (click to @ them, drag sideways to reorder)"
 }

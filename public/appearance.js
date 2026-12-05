@@ -7,10 +7,6 @@
     radius: 'clawchat.appearance.radius',
     bg: 'clawchat.appearance.bgEffect',
   };
-  const COMPANION_STYLES = [
-    { id: 'chibi', label: 'Q 版形象' },
-    { id: 'studio', label: '精致微雕' },
-  ];
   const PALETTES = [
     { id: 'default', label: '默认', swatch: 'p-default' },
     { id: 'graphite', label: '石墨', swatch: 'p-graphite' },
@@ -123,20 +119,15 @@
     box.dataset.built = '1';
     const t = (s) => (typeof tr === 'function' ? tr(s) : s);
     const on = api.enabled();
-    const style = api.style();
-    const styleHtml = COMPANION_STYLES.map((s) => `<option value="${s.id}"${style === s.id ? ' selected' : ''}>${esc(t(s.label))}</option>`).join('');
     box.innerHTML = `<section class="form-section appearance-extra">
       <h3>${esc(t('像素伙伴'))}</h3>
       <div class="group-box">
         <label class="form-row"><span>${esc(t('显示在输入框上方'))}<small>${esc(t('点一下小人就能 @ 它'))}</small></span><input type="checkbox" id="appearance-companions" class="switch"${on ? ' checked' : ''}></label>
-        <label class="form-row"><span>${esc(t('造型'))}</span><select id="appearance-companion-style">${styleHtml}</select></label>
       </div>
       <p class="hint">${esc(t('手机上不显示，免得挡住输入框。'))}</p>
     </section>`;
     const cb = box.querySelector('#appearance-companions');
     if (cb) cb.onchange = () => api.setEnabled(cb.checked);
-    const sel = box.querySelector('#appearance-companion-style');
-    if (sel) sel.onchange = () => api.setStyle(COMPANION_STYLES.some((s) => s.id === sel.value) ? sel.value : 'chibi');
   }
 
   apply();
