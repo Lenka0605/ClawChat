@@ -1,3 +1,4 @@
+import { createEngineUpdateTasks, updateEngineKey } from './lib/engine-update-tasks.js';
 import { checkEngineUpdates } from './lib/engine-updates.js';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -9,7 +10,7 @@ import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Store, ROOM_DEFAULTS, DATA_DIR, saveConfig, readConfig, cleanUserName, recovered } from './lib/store.js';
 import { Hub, dmRoom, EFFORT_ORDER } from './lib/hub.js';
-import { AGENTS, runAgent, IS_WIN, setupPath, detectEngines, probeModel, updateEngine, deepseekModels, providerModelsFor, sessionUsage, addExtraMember, removeExtraMember, ensureExtraMember, installEngine, INSTALLERS, loginEngine, LOGINS, readCodexRateLimits, readGrokRateLimits, readGeminiRateLimits } from './lib/agents.js';
+import { AGENTS, runAgent, IS_WIN, setupPath, detectEngines, probeModel, updateEngine, readEngineVersion, deepseekModels, providerModelsFor, sessionUsage, addExtraMember, removeExtraMember, ensureExtraMember, installEngine, INSTALLERS, loginEngine, LOGINS, readCodexRateLimits, readGrokRateLimits, readGeminiRateLimits } from './lib/agents.js';
 import { PROVIDERS, providerKey, validApiBase, ensureApiBridge } from './lib/providers.js';
 import { appInfo, checkUpdate, pullUpdate, scheduleRestart, bootCommit, takeRollback, installWindowsShell } from './lib/updater.js';
 import { tr, setLang, getLang, dictScript } from './lib/i18n.js';
@@ -32,20 +33,44 @@ const PROJECTS_DIR = process.env.CLAWCHAT_PROJECTS
     : path.join(os.homedir(), 'ClawChatProjects'));
 
 setLang(readConfig().uiLang); // 界面上次用的语言（系统通知、群里的提示也用它）
+let engines = {}; // 程序检测与版本检查共用的当前快照
+const engineUpdateTasks = createEngineUpdateTasks({
+  getEngines: () => engines,
+  checkUpdates: checkEngineUpdates,
+  update: updateEngine,
+  refreshVersion: async (engine, cli) => {
+    const next = await readEngineVersion(engine, cli);
+    engines = { ...engines, [engine]: { ...engines[engine], ...next } };
+    if (engine === 'claude') for (const id of ['deepseek', 'glm', 'api']) if (engines[id]) engines[id] = { ...engines[id], path: next.path, version: next.version };
+    hub.emit('event', { type: 'engines', engines });
+    return next;
+  },
+  isBusy: (engine) => [...hub.runs.values(), ...hub.sideRuns.values()].some((r) => {
+    const member = AGENTS[r.agent];
+    return member && !member.remote && updateEngineKey(member.engine) === engine;
+  }),
+  onChange: (job) => {
+    hub.emit('event', { type: 'engine-update-all', job, engines });
+    if (job?.status === 'done') refreshEngines(true); // 版本已逐项核验，模型列表在完成后异步刷新。
+  },
+});
+// 同一个入口覆盖普通群、私聊分身以及联合群加入方，不遗漏本机正在使用的程序。
+function managedRunAgent(id, opts) {
+  return engineUpdateTasks.guardRun(AGENTS[id]?.engine, () => runAgent(id, opts));
+}
 const store = new Store();
 // 联合群里对方的成员（remote）不在本机跑：交给联合群的任务队列，由对方的 ClawChat 来领
 // 联合群里本机的 AI 走 joint.guarded：按老板定的权限档跑，对方叫它动手前先问老板
-const hub = new Hub(store, { tiers: (agent, room) => agentTiers(agent, room), run: (id, opts) => (AGENTS[id]?.remote ? joint.host.run(id, opts) : opts.room?.joint ? joint.guarded(opts.room.id, id, opts, opts.messages) : runAgent(id, opts)) });
+const hub = new Hub(store, { tiers: (agent, room) => agentTiers(agent, room), run: (id, opts) => (AGENTS[id]?.remote ? joint.host.run(id, opts) : opts.room?.joint ? joint.guarded(opts.room.id, id, opts, opts.messages) : managedRunAgent(id, opts)) });
 const clients = new Set();
 const remoteClients = new Set(); // 其中从手机（经 Tailscale）连进来的：关掉手机访问时马上断开
-const joint = setupJoint({ store, hub, runAgent, port: PORT, appVersion: JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version, publicHost });
+const joint = setupJoint({ store, hub, runAgent: managedRunAgent, port: PORT, appVersion: JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version, publicHost });
 // 联合群用不着项目文件夹（第一期只能讨论）：给一个空的专用目录
 function jointCwd() {
   const dir = path.join(DATA_DIR, 'joint', 'workspace');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
-let engines = {}; // 启动后异步检测，检测完之前界面显示「检测中」
 
 hub.on('event', (ev) => {
   const data = `data: ${JSON.stringify(ev)}\n\n`;
@@ -840,7 +865,6 @@ function sendViewable(req, res, v, name, extra = null) {
   return pipeline(stream, res).catch(() => res.destroy());
 }
 
-const enginesUpdating = new Map(); // 程序 -> 正在进行的那次更新
 
 function events(req, res, access = 'local') {
   res.writeHead(200, {
@@ -1053,6 +1077,13 @@ async function api(req, res, url, access = 'local') {
       return send(res, 200, { ok: true });
     }
   }
+  if (parts[0] === 'engines' && parts[1] === 'update-all' && parts.length === 2) {
+    if (method === 'GET') return send(res, 200, { job: engineUpdateTasks.snapshot(), engines });
+    if (method === 'POST') {
+      await readBody(req); // 不接收客户端指定的程序、命令或下载地址，由服务端重新检查可更新项。
+      return send(res, 200, { ...await engineUpdateTasks.startBatch(), engines });
+    }
+  }
   if (method === 'GET' && parts[0] === 'engines' && parts[1] === 'updates' && parts.length === 2) {
     return send(res, 200, await checkEngineUpdates(engines, { force: url.searchParams.get('force') === '1' }));
   }
@@ -1088,10 +1119,8 @@ async function api(req, res, url, access = 'local') {
     // DeepSeek 用的就是 Claude Code，更新它就是更新 Claude Code
     const { engine } = await readBody(req);
     if (!['claude', 'codex', 'grok', 'cursor', 'gemini'].includes(engine)) return send(res, 400, { error: tr('不认识这个程序') });
-    // 同一个程序同时只更新一次：Claude Code 有四个「更新」按钮（Claude Code、DeepSeek、GLM、API），连着点不会并发跑两次
-    if (!enginesUpdating.has(engine)) enginesUpdating.set(engine, updateEngine(engine).finally(() => enginesUpdating.delete(engine)));
-    const result = await enginesUpdating.get(engine);
-    await refreshEngines(true); // 新版本常带新模型（Gemini 的模型列表也跟着重新问一遍）
+    const result = await engineUpdateTasks.updateOne(engine);
+    if (!result.busy) await refreshEngines(true);
     return send(res, 200, { ...result, engines });
   }
   // 借外部接口那几位的 API Key（DeepSeek、GLM）：先用它读一次模型目录，Key 不对就不存；空的就是删掉。Key 只存在本机，不会再发回界面
@@ -1169,7 +1198,7 @@ async function api(req, res, url, access = 'local') {
     const { agent, id } = await readBody(req);
     const model = String(id || '').trim();
     if (!AGENTS[agent] || !/^[\w.:@/-]{1,80}$/.test(model)) return send(res, 400, { error: tr('模型名不对') });
-    return send(res, 200, await probeModel(agent, model));
+    return send(res, 200, await engineUpdateTasks.guardRun(AGENTS[agent].engine, () => ({ done: probeModel(agent, model) })).done);
   }
 
   // 收纳组：新建（可以顺便把几个群放进去）、改名、解散（里面的群回到最外层）
