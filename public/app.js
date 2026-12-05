@@ -1718,7 +1718,8 @@ function acceptEngineUpdatePayload({ job, engines, allowEmpty = false, fromSse =
   if (!isNewerBatchJob(prev, job, { allowEqual: fromSse })) return false;
   engineUpdateJobGen += 1;
   engineUpdateJobInflight = null;
-  const justFinished = prev?.id === job.id && prev.status !== 'done' && job.status === 'done';
+  // 任务真正走到完成：可能是这一页看着它从 running 变 done，也可能是刷新/重开恢复的完成态（prev 还不是 done）
+  const reachedDone = job.status === 'done' && prev?.status !== 'done';
   if (job.status === 'running' && S.dismissedBatchJobId === job.id) S.dismissedBatchJobId = '';
   if (engines) applyEngines(engines, { recheck: false });
   S.engineUpdateJob = job;
@@ -1726,8 +1727,9 @@ function acceptEngineUpdatePayload({ job, engines, allowEmpty = false, fromSse =
     renderEngines();
     renderEngineBatch();
   }
-  if (justFinished) {
+  if (reachedDone) {
     renderShell();
+    // 完成时程序版本刚更新过、旧检查结果已被作废：重新查一次，别让每行的版本状态空着
     if (enginesPanelVisible()) refreshEngineUpdates(false);
   }
   return true;
@@ -2008,7 +2010,8 @@ function renderEngines() {
             : tr('Key 不对或者连不上：{error}。检查一下接口地址和 Key，再点保存。', { error: api.keyError || tr('没有说明原因') })
           : tr('已填：{base}（{n} 个模型）。要换地址或 Key，改完再点保存；清空接口地址后保存就是删掉。', { base: api.base || '', n: (api.models || []).length });
     const baseEl = $('#api-base');
-    if (baseEl && document.activeElement !== baseEl) baseEl.value = api?.base || '';
+    // 用户改了地址但还没保存（data-dirty 标记）时，别被后台状态刷新覆盖
+    if (baseEl && document.activeElement !== baseEl && baseEl.dataset.dirty !== '1') baseEl.value = api?.base || '';
   }
   $('#set-models').innerHTML = ENGINE_INFO.map(({ agent }) => {
     const opts = modelOptions(agent).filter((o) => o.id); // 「默认」单独说明，这里只列模型
@@ -4274,7 +4277,12 @@ function stashAttachments(key) {
 
 // 群被清空、删掉了：服务端的图片已经删了，这个群（连同私聊）没发出去的图片草稿也一起扔掉，免得留着坏图
 function dropRoomAttachments(roomId) {
-  for (const k of [...S.attachDrafts.keys()]) if (parseKey(k)?.roomId === roomId) S.attachDrafts.delete(k);
+  for (const k of [...S.attachDrafts.keys()]) {
+    if (parseKey(k)?.roomId !== roomId) continue;
+    // 还没上传完/本地刚选的图 url 是 blob:，一起释放，别留在内存里漏到刷新
+    for (const a of S.attachDrafts.get(k) || []) if (a?.url?.startsWith('blob:')) URL.revokeObjectURL(a.url);
+    S.attachDrafts.delete(k);
+  }
   if (currentConv()?.roomId === roomId) {
     for (const a of S.attachments) URL.revokeObjectURL(a.url);
     S.attachments = [];
@@ -6815,6 +6823,8 @@ async function loadSessions(room) {
   try {
     const { sessions } = await api('GET', `/api/rooms/${room.id}/sessions`);
     S.sessionUsage.set(room.id, sessions || {});
+    // 等响应期间可能已经切去别的群、或关掉了弹窗：晚到的旧数据别写进当前列表
+    if (S.editing !== room.id || !$('#dlg-room')?.open) return;
     box.innerHTML = room.members
       .map((a) => {
         const s = sessions[a] || {};
@@ -6886,6 +6896,7 @@ async function saveApiKey() {
     if (key) body.key = key;
     if (!base) body.key = '';
     const res = await api('POST', '/api/api/key', body);
+    baseEl.dataset.dirty = ''; // 保存成功，地址框以后可以跟着服务端走
     if (res.engines) applyEngines(res.engines);
     keyEl.value = '';
     toast(
@@ -6959,6 +6970,20 @@ function fillModelOptions(room) {
   }
   formField('fastGpt').value = room?.fast?.gpt ? '1' : '';
   refreshSpeedField();
+  fitSelects();
+}
+
+// 只给指定的成员补模型/思考选项：外部新增成员（多开号刚开出来）时用，别重置其他成员还没保存的选择
+function fillModelOptionsFor(room, agents) {
+  if (!agents?.length) return;
+  const models = room?.models || S.defaults.models || {};
+  const efforts = room?.efforts || S.defaults.efforts || {};
+  for (const a of agents) {
+    const mf = formField(fieldName('model', a));
+    if (mf) mf.outerHTML = modelSelectHtml(a, models[a], `name="${fieldName('model', a)}" data-pair="${a}"`);
+    const ef = formField(fieldName('effort', a));
+    if (ef) ef.outerHTML = effortSelectHtml(a, models[a], efforts[a], `name="${fieldName('effort', a)}"`);
+  }
   fitSelects();
 }
 
@@ -7356,10 +7381,10 @@ async function syncCurrentConvAfterRoomChange(fallbackRoomId = null) {
   return true;
 }
 
-// 服务端移除或回收成员后，按字段把打开弹窗时记下的基准（roomFormSnapshot.saved）同步成最新形态：
-// 去掉被移除成员的勾选（以及已回收多开号的模型/思考/换档行），保留其他所有字段原来的基准，
+// 服务端移除、回收或新增成员后，按字段把打开弹窗时记下的基准（roomFormSnapshot.saved）同步成最新形态：
+// 去掉被移除成员的勾选（以及已回收多开号的模型/思考/换档行）、补上外部新增成员的勾选，保留其他所有字段原来的基准，
 // 这样没动过的表单保持干净，有未保存修改时把自己的修改撤回也能恢复干净
-function syncSavedRoomSnapshot(removedIds = []) {
+function syncSavedRoomSnapshot(removedIds = [], addedIds = []) {
   if (!roomFormSnapshot.saved) return;
   let entries;
   try {
@@ -7369,6 +7394,7 @@ function syncSavedRoomSnapshot(removedIds = []) {
   }
   if (!Array.isArray(entries)) return;
   const removed = new Set(removedIds);
+  const added = new Set(addedIds);
   const active = new Set(AGENT_IDS);
   const droppedNames = new Set([...removed].map((id) => fieldName('member', id)));
   const agentFromField = (name) => {
@@ -7378,12 +7404,13 @@ function syncSavedRoomSnapshot(removedIds = []) {
   const next = [];
   for (const [k, v] of entries) {
     if (k === 'autoSwitch' && Array.isArray(v)) {
-      next.push([
-        k,
-        v
-          .filter((row) => active.has(row.agent))
-          .map((row) => (removed.has(row.agent) ? { ...row, hidden: true } : row)),
-      ]);
+      const rows = v
+        .filter((row) => active.has(row.agent))
+        .map((row) => (removed.has(row.agent) ? { ...row, hidden: true } : row));
+      // 外部新增的成员补一行默认值，避免保存后和基准对不上、被误判成「有未保存修改」
+      const haveAgents = new Set(rows.map((row) => row.agent));
+      for (const id of added) if (active.has(id) && !haveAgents.has(id)) rows.push({ agent: id, models: null, effort: '', hidden: false });
+      next.push([k, rows]);
       continue;
     }
     if (droppedNames.has(k)) continue;
@@ -7391,10 +7418,16 @@ function syncSavedRoomSnapshot(removedIds = []) {
     if (owner && !active.has(owner)) continue;
     next.push([k, v]);
   }
+  // 外部新增的成员：原来没勾选（FormData 里没有这一项），补上勾选字段
+  const existing = new Set(next.map(([k]) => k));
+  for (const id of added) {
+    const name = fieldName('member', id);
+    if (active.has(id) && !existing.has(name)) next.push([name, 'on']);
+  }
   roomFormSnapshot.saved = JSON.stringify(next);
 }
 
-// 群设置弹窗打开期间，外部或本窗口移除了服务端成员：同步取消对应勾选，同时保留用户其他未保存修改
+// 群设置弹窗打开期间，外部或本窗口改了服务端成员：同步勾选状态（新增的勾上、移除的取消），同时保留用户其他未保存修改
 function syncOpenRoomDialogMembers(room) {
   if (!$('#dlg-room')?.open || !S.editing) return;
   if (!room || room.id !== S.editing) {
@@ -7405,12 +7438,22 @@ function syncOpenRoomDialogMembers(room) {
   const prev = S.editingServerMembers || new Set();
   const next = new Set(localMembersOf(room));
   const removed = [...prev].filter((id) => !next.has(id));
+  const added = [...next].filter((id) => !prev.has(id));
   S.editingServerMembers = next;
-  if (removed.length) {
+  if (removed.length || added.length) {
+    // 外部新增成员（多开号可能刚开出来）：先确保表单字段齐全、模型选项就位，再勾选，避免旧表单保存时把它们删掉
+    if (added.length) {
+      rebuildMembers();
+      fillModelOptionsFor(room, added.filter((id) => cloneInfo(id)?.base));
+    }
     for (const id of removed) {
       PENDING_CLONES.delete(id);
       const box = formField(fieldName('member', id));
       if (box) box.checked = false;
+    }
+    for (const id of added) {
+      const box = formField(fieldName('member', id));
+      if (box) box.checked = true;
     }
     const solo = !room.joint && next.size === 1;
     $('#dlg-title').textContent = room.joint ? tr('联合群设置') : solo ? tr('聊天设置') : tr('群设置');
@@ -7418,7 +7461,7 @@ function syncOpenRoomDialogMembers(room) {
     if (del && !del.dataset.armed) del.textContent = solo ? tr('删除聊天') : tr('删除群聊');
     updateMemberStates();
     syncMemberFields();
-    syncSavedRoomSnapshot(removed);
+    syncSavedRoomSnapshot(removed, added);
   } else {
     syncSavedRoomSnapshot();
   }
@@ -8217,8 +8260,13 @@ function bind() {
   };
   const userNameInput = $('#user-name-input');
   let userNameSaving = false;
+  let userNameQueued = null; // 保存期间又改的称呼，保存完接着存最后一次
+  const persistUserName = async (name) => {
+    const res = await api('POST', '/api/user-name', { name });
+    setUserName(res.userName || '');
+    toast(res.userName ? tr('已保存称呼：{name}', { name: res.userName }) : tr('已恢复默认称呼'));
+  };
   const saveUserName = async () => {
-    if (userNameSaving) return;
     const next = Array.from(
       userNameInput.value
         .replace(/\p{Cf}/gu, '')
@@ -8228,17 +8276,31 @@ function bind() {
       .slice(0, 30)
       .join('');
     userNameInput.value = next;
-    if (next === (S.userName || '')) return;
+    if (next === (S.userName || '')) {
+      userNameQueued = null;
+      return;
+    }
+    if (userNameSaving) {
+      userNameQueued = next;
+      return;
+    }
     userNameSaving = true;
     try {
-      const res = await api('POST', '/api/user-name', { name: next });
-      setUserName(res.userName || '');
-      toast(res.userName ? tr('已保存称呼：{name}', { name: res.userName }) : tr('已恢复默认称呼'));
-    } catch (err) {
-      userNameInput.value = S.userName || '';
-      toast(err.message);
+      let target = next;
+      do {
+        try {
+          await persistUserName(target);
+        } catch (err) {
+          userNameInput.value = S.userName || '';
+          toast(err.message);
+          return;
+        }
+        target = userNameQueued;
+        userNameQueued = null;
+      } while (target && target !== S.userName);
     } finally {
       userNameSaving = false;
+      userNameQueued = null;
     }
   };
   userNameInput.onchange = saveUserName;
@@ -8321,6 +8383,8 @@ function bind() {
     });
   }
   $('#btn-api-save').onclick = saveApiKey;
+  // 地址框一改就标脏，保存成功前别被 renderEngines 用服务端旧值覆盖
+  $('#api-base')?.addEventListener('input', () => { $('#api-base').dataset.dirty = '1'; });
   for (const id of ['api-base', 'api-key']) {
     $(`#${id}`)?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.isComposing) saveApiKey();
@@ -9473,7 +9537,13 @@ async function init() {
   let saved = storeGet('clawchat.current');
   if (saved && !saved.includes(':')) saved = `g:${saved}`; // 旧版本存的是群 id
   const list = conversations();
-  const first = parseKey(saved) && roomById(parseKey(saved).roomId) ? saved : list[0]?.key;
+  // 保存的会话可能已经失效（比如私聊的那位成员后来被移除了）：打不开就回退到第一个有效会话
+  let first = list[0]?.key;
+  if (saved) {
+    const sc = parseKey(saved);
+    const sroom = sc && roomById(sc.roomId);
+    if (sroom && (!sc.dm || (sroom.members.includes(sc.dm) && sroom.members.length >= 2))) first = saved;
+  }
   // 手机上从主屏幕或书签打开带 #聊天 的地址：直接进那个聊天；普通打开先停在列表
   let deep = '';
   try {
@@ -9489,6 +9559,13 @@ async function init() {
   else renderShell();
   bindMobileViewport();
   window.addEventListener('resize', () => renderJointBar());
+  // 快速关掉页面时，输入框里还没到 400ms 防抖的草稿也一起存下来，别丢
+  window.addEventListener('pagehide', () => {
+    try {
+      clearTimeout(saveDraft.timer);
+      saveDraft(S.current);
+    } catch {}
+  });
   hideBoot();
   connect();
   // 启动时如果已有等确认的加入申请（页面关着时发来的），补弹一次
