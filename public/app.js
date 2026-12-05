@@ -53,6 +53,8 @@ const S = {
   attachments: [], // 待发送的图片
   attachDrafts: new Map(), // 别的会话里还没发出去的图片：会话 key -> 那个会话的 attachments（切回去时放回来）
   engines: {},
+  updatingEngines: {}, // 正在手动更新的程序：engine -> true（避免后台异步重画把禁用中的按钮恢复可点）
+  engineUpdates: { status: 'idle', items: {}, checkedAt: 0, forcing: false }, // 各程序官方新版检查结果
   installing: {}, // 正在安装的程序：engine -> true（安装过程由服务端跑，完成前会推 installing 事件）
   loggingIn: {}, // 正在等登录的程序：engine -> true
   loginLinks: {}, // 点过登录后官方命令打印出来的登录网址：engine -> { url, code }（浏览器没自动打开时用）
@@ -1522,6 +1524,89 @@ function syncCloneFields() {
   }
 }
 
+// 独立挂载新版检查样式，不改 index.html / style.css
+function ensureEngineUpdatesCss() {
+  if (document.querySelector('link[data-engine-updates-css], link[href*="engine-updates.css"]')) return;
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = '/engine-updates.css';
+  link.dataset.engineUpdatesCss = '1';
+  document.head.appendChild(link);
+}
+
+let engineUpdatesGen = 0;
+let engineUpdatesInflight = null;
+
+function engineUpdateEntry(key) {
+  const items = S.engineUpdates?.items || {};
+  if (items[key]) return items[key];
+  if ((BYOK[key] || key === 'api') && items.claude) return items.claude;
+  return null;
+}
+
+function engineUpdateMetaHtml(key, e) {
+  const shared = !!(BYOK[key] || key === 'api');
+  const hasCli = shared ? !!S.engines.claude?.path : !!e?.path;
+  if (!hasCli) return '';
+  const state = S.engineUpdates || { status: 'idle', items: {} };
+  const item = engineUpdateEntry(key);
+  if (state.status === 'loading' && (!item || state.forcing)) {
+    return `<small class="engine-ver-line is-checking"><span class="engine-ver-dot" aria-hidden="true"></span><span>${esc(tr('检查中'))}</span></small>`;
+  }
+  if (state.status === 'idle') return '';
+  if (item?.status === 'not_installed') return '';
+  const sharedTip = shared || item?.sharedFrom === 'claude' ? tr('共用 Claude Code 的版本检查结果') : '';
+  if (item?.status === 'update') {
+    const cur = String(item.current || '').trim();
+    const latest = String(item.latest || '').trim();
+    const diff = cur && latest ? `${cur} → ${latest}` : latest || '';
+    const tip = [diff ? tr('检测到新版本：{diff}', { diff }) : tr('检测到新版本'), sharedTip].filter(Boolean).join(' · ');
+    return `<small class="engine-ver-line is-update" title="${esc(tip)}"><span class="engine-ver-badge">${esc(tr('检测到新版本'))}</span>${diff ? `<span class="engine-ver-diff">${esc(diff)}</span>` : ''}</small>`;
+  }
+  if (item?.status === 'latest') {
+    const ver = String(item.latest || item.current || '').trim();
+    const tip = [ver ? tr('已是最新（{version}）', { version: ver }) : tr('已是最新'), sharedTip].filter(Boolean).join(' · ');
+    return `<small class="engine-ver-line is-latest" title="${esc(tip)}"><span class="engine-ver-dot" aria-hidden="true"></span><span>${esc(tr('已是最新'))}</span></small>`;
+  }
+  const reason = String(item?.reason || '').trim();
+  const tip = [reason || tr('暂时无法检查'), sharedTip].filter(Boolean).join(' · ');
+  return `<small class="engine-ver-line is-unavailable" title="${esc(tip)}"><span>${esc(tr('暂时无法检查'))}</span></small>`;
+}
+
+// 异步检查各程序官方新版本，绝不挡打开设置或切页签；失败或查不到来源时不显示「已是最新」
+function refreshEngineUpdates(force = false) {
+  if (!force && engineUpdatesInflight) return engineUpdatesInflight;
+  const gen = ++engineUpdatesGen;
+  S.engineUpdates = {
+    status: 'loading',
+    items: force ? {} : (S.engineUpdates?.items || {}),
+    checkedAt: S.engineUpdates?.checkedAt || 0,
+    forcing: !!force,
+  };
+  if ($('#dlg-settings')?.open) renderEngines();
+  const url = force ? '/api/engines/updates?force=1' : '/api/engines/updates';
+  const task = api('GET', url)
+    .then((res) => {
+      if (gen !== engineUpdatesGen) return;
+      if (!res || typeof res.updates !== 'object' || !res.updates) {
+        S.engineUpdates = { status: 'error', items: {}, checkedAt: Date.now(), forcing: false };
+      } else {
+        S.engineUpdates = { status: 'ready', items: res.updates, checkedAt: Number(res.checkedAt) || Date.now(), forcing: false };
+      }
+      if ($('#dlg-settings')?.open) renderEngines();
+    })
+    .catch(() => {
+      if (gen !== engineUpdatesGen) return;
+      S.engineUpdates = { status: 'error', items: {}, checkedAt: Date.now(), forcing: false };
+      if ($('#dlg-settings')?.open) renderEngines();
+    })
+    .finally(() => {
+      if (engineUpdatesInflight === task) engineUpdatesInflight = null;
+    });
+  if (!force) engineUpdatesInflight = task;
+  return task;
+}
+
 function renderEngines() {
   // 侧栏底部：一切正常时什么都不显示；有聊天用到的程序找不到（或者 DeepSeek 没填 Key）才亮一个黄色提醒
   const used = new Set(S.rooms.flatMap((r) => r.members.map(baseOf)));
@@ -1574,18 +1659,25 @@ function renderEngines() {
           : `<span class="status bad">${bad}</span>`;
     // 没装：给「安装」；装了没登录：给「登录」（登录是在电脑上开浏览器，手机上不显示）；都好了：给「更新」
     // DeepSeek、GLM 用的是 Claude Code，安装按钮装的是 Claude Code，更新放在 Claude Code 那一行
+    const updateTarget = BYOK[key] || key === 'api' ? 'claude' : key;
+    const updInfo = engineUpdateEntry(key);
+    const hasUpdate = updInfo?.status === 'update';
+    const busyUpdate = !!S.updatingEngines[updateTarget];
+    const updateBtnCls = `secondary engine-update${hasUpdate ? ' has-update' : ''}`;
+    const updateBtnLabel = busyUpdate ? tr('更新中…') : tr('更新');
     let action = '';
     if (CAN_INSTALL.includes(key) && !installed) action = installButtonHtml('secondary', key);
     else if (BYOK[key] && !installed) action = installButtonHtml('secondary', 'claude');
     else if (loggedOut && LOGIN_NAMES[key] && isLocalHost()) action = `<button class="secondary engine-login" data-login="${key}"${busyLogin ? ' disabled' : ''}>${busyLogin ? tr('等待登录…') : tr('登录')}</button>`;
-    else if (installed && !loggedOut && !BYOK[key] && key !== 'api') action = `<button class="secondary engine-update" data-engine="${key}">${tr('更新')}</button>`;
+    else if (installed && !loggedOut && !BYOK[key] && key !== 'api') action = `<button class="${updateBtnCls}" data-engine="${key}"${busyUpdate ? ' disabled' : ''}>${updateBtnLabel}</button>`;
     // DeepSeek、GLM、API 借 Claude Code 干活：它们这一行的「更新」更新的就是 Claude Code
-    else if ((BYOK[key] || key === 'api') && S.engines.claude?.path) action = `<button class="secondary engine-update" data-engine="claude" title="${esc(tr('{name} 借 Claude Code 干活，更新的就是 Claude Code', { name }))}">${tr('更新')}</button>`;
+    else if ((BYOK[key] || key === 'api') && S.engines.claude?.path) action = `<button class="${updateBtnCls}" data-engine="claude" title="${esc(tr('{name} 借 Claude Code 干活，更新的就是 Claude Code', { name }))}"${busyUpdate ? ' disabled' : ''}>${updateBtnLabel}</button>`;
+    const verMeta = engineUpdateMetaHtml(key, e);
     // 浏览器没自动打开时：官方命令打印出来的登录网址（有验证码的话一起显示）
     const extra = link && loggedOut
       ? `<small class="engine-login-hint">${link.code ? `${tr('验证码 {code} · ', { code: esc(link.code) })}` : ''}<a href="${esc(link.url)}" target="_blank" rel="noopener">${tr('浏览器没打开？点这里')}</a></small>`
       : '';
-    return `<div class="list-row">${avatarHtml(agent)}<span class="row-text"><b>${name}</b><small>${maker[key]} · ${engineState(e, key)}</small>${extra}</span>${status}${action}</div>`;
+    return `<div class="list-row">${avatarHtml(agent)}<span class="row-text"><b>${name}</b><small>${maker[key]} · ${engineState(e, key)}</small>${verMeta}${extra}</span>${status}${action}</div>`;
   }).join('');
   // Grok 的登录状态和计费说明：登录过期、配置里有 API Key 都要提醒
   const gnote = $('#grok-note');
@@ -5677,14 +5769,17 @@ async function submitCustomModel(e) {
 // 一键更新 Claude Code / Codex：新模型常常要新版本才看得到
 async function updateEngine(engine, btn) {
   const name = { codex: 'Codex', grok: 'Grok Build', cursor: 'Cursor CLI', gemini: 'Gemini' }[engine] || 'Claude Code';
+  S.updatingEngines[engine] = true;
   // 同一个程序的按钮一起灰掉（Claude Code 那四个）
   for (const b of document.querySelectorAll(`.engine-update[data-engine="${engine}"]`)) {
     b.disabled = true;
     b.textContent = tr('更新中…');
   }
+  let ok = false;
   try {
     const res = await api('POST', '/api/engines/update', { engine });
     S.engines = res.engines || S.engines;
+    ok = !!res.ok;
     // Gemini 一次更新两个程序：成功时也把各自的结果说出来
     const summary = engine === 'gemini' ? String(res.output || '').split('\n').filter((l) => /^(Antigravity CLI|Gemini CLI)：/.test(l)).join('；') : '';
     toast(res.ok
@@ -5692,9 +5787,13 @@ async function updateEngine(engine, btn) {
       : tr('{name} 更新失败：{error}', { name, error: res.output }), 6000);
   } catch (err) {
     toast(err.message);
+  } finally {
+    delete S.updatingEngines[engine];
   }
   renderEngines();
   renderShell();
+  // 仅更新成功后触发一次带 force=1 的重查，避免失败反复打官方元数据接口
+  if (ok) refreshEngineUpdates(true);
 }
 
 // ---------------- 应用设置 ----------------
@@ -5725,7 +5824,10 @@ function showSettingsTab(tab) {
       win.style.height = '';
     }, 300);
   }
-  if (tab === 'engines') refreshEngines(true);
+  if (tab === 'engines') {
+    refreshEngines(true);
+    refreshEngineUpdates(false);
+  }
 }
 
 // ---------------- 手机访问（Tailscale） ----------------
@@ -9058,6 +9160,7 @@ function syncJointFields(room) {
 }
 
 async function init() {
+  ensureEngineUpdatesCss();
   S.drafts = loadDrafts();
   loadAttachDrafts();
   syncLang(I18N.lang).catch(() => {});

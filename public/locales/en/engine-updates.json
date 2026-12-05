@@ -1,0 +1,9 @@
+{
+  "检查中": "Checking…",
+  "共用 Claude Code 的版本检查结果": "Uses Claude Code version check",
+  "检测到新版本：{diff}": "Update available: {diff}",
+  "检测到新版本": "Update available",
+  "已是最新（{version}）": "Up to date ({version})",
+  "已是最新": "Up to date",
+  "暂时无法检查": "Unable to check right now"
+}
