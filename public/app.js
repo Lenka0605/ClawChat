@@ -3731,6 +3731,10 @@ function updateIdle() {
   }
 }
 
+// 模型拥堵自动重试：这一轮没失败，只是暂时排队等模型恢复，到 nextAt 自动续跑（保留原会话和进度）
+const retryWaiting = (r) => !!r?.retry && Number(r.retry.nextAt) > Date.now();
+const retryCountdown = (r) => tr('还剩 {time}', { time: fmtDur(Math.max(0, Number(r.retry?.nextAt) - Date.now())) });
+
 // 排着队的：它正在另一个场合干活（比如在老板的私聊里），这边有人叫它，要等那一轮干完才来。
 // 显示一张小卡片，不然看着像「没反应」；点「去看看」到它正在干活的那个聊天
 function queuedHtml(conv) {
@@ -3858,9 +3862,13 @@ function renderLive() {
       // 干活时也显示用的哪个模型、思考强度（和做完的回复同一个样子；跟随默认的显示默认的那个）
       const effortName = effortShortName(r.agent, r.model || '', r.effort || '');
       const liveModel = [modelShortName(r.agent, r.model || ''), effortName ? tr('思考 {level}', { level: effortName }) : ''].filter(Boolean).join(' · ');
+      const retrying = retryWaiting(r);
+      const liveState = retrying
+        ? `${tr('模型拥堵，等待自动重试')} · <span class="retry-countdown" data-retry-at="${esc(r.retry.nextAt)}">${retryCountdown(r)}</span>`
+        : `${r.side ? (groupSide ? tr('本体在私聊里忙，分身先来回一句') : r.peer ? tr('正在回复 {name}', { name: agentName(r.peer) }) : tr('正在回复你')) : compacting(key) ? tr('正在整理记忆') : tr('正在干活')} · <span class="elapsed" data-start="${r.startedAt}">${fmtDur(Date.now() - r.startedAt)}</span>`;
       return `<div class="msg agent live from-${esc(baseOf(r.agent))}${enter}" data-live-card="${esc(key)}">${avatarHtml(r.agent)}<div class="msg-body"><div class="msg-name">${esc(agentLabel(r.agent))}${sideTag}${liveModel ? `<span class="msg-model">${esc(liveModel)}</span>` : ''}</div>
-        <div class="bubble"><div class="live-head"><span class="typing"><i></i><i></i><i></i></span>
-        <span>${r.side ? (groupSide ? tr('本体在私聊里忙，分身先来回一句') : r.peer ? tr('正在回复 {name}', { name: agentName(r.peer) }) : tr('正在回复你')) : compacting(key) ? tr('正在整理记忆') : tr('正在干活')} · <span class="elapsed" data-start="${r.startedAt}">${fmtDur(Date.now() - r.startedAt)}</span></span>
+        <div class="bubble"><div class="live-head">${retrying ? '<span class="retry-dot" aria-hidden="true"></span>' : '<span class="typing"><i></i><i></i><i></i></span>'}
+        <span>${liveState}</span>
         ${toggle}${
           r.side ? '' : `<button class="live-fresh-mini" data-agent="${esc(r.agent)}" title="${tr('会话太重、卡住时用：结束这一轮，换个新会话重来')}">${tr('换新会话')}</button>`
         }<button class="live-stop" data-agent="${esc(r.agent)}" data-only="${r.side ? 'side' : 'main'}">${tr('停止')}</button></div>
@@ -7475,6 +7483,7 @@ function syncSavedRoomSnapshot(removedIds = [], addedIds = []) {
     const seen = new Set();
     for (const row of Array.isArray(autoSwitch) ? autoSwitch : []) {
       if (!row?.agent) { rows.push(row); continue; }
+      if (!active.has(row.agent)) continue; // 已回收的多开号：换档行跟着去掉
       seen.add(row.agent);
       if (removed.has(row.agent)) rows.push({ ...row, hidden: true });
       else if (added.has(row.agent)) rows.push(curAutoRows.get(row.agent) || { ...row, hidden: false });
@@ -8837,6 +8846,10 @@ function bind() {
   });
   setInterval(() => {
     document.querySelectorAll('.elapsed').forEach((el) => (el.textContent = fmtDur(Date.now() - Number(el.dataset.start))));
+    document.querySelectorAll('.retry-countdown').forEach((el) => {
+      const at = Number(el.dataset.retryAt);
+      el.textContent = tr('还剩 {time}', { time: fmtDur(Math.max(0, at - Date.now())) });
+    });
     updateIdle();
   }, 1000);
   setInterval(() => {
