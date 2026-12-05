@@ -301,6 +301,29 @@ test('BUG-3 & BUG-4：转接器拼接分片工具名、拒绝空工具名，并�
     const rNoIdNoIdx = await call();
     assert.equal(rNoIdNoIdx.status, 502);
     assert.match(rNoIdNoIdx.text, /序号冲突/);
+
+    // 8) 两个不带 index 的不同 id 调用后出现既无 id 也无 index 的分片：多候选不能猜归属，直接拒绝
+    script = (_req, res) => sse(res, [
+      delta({ tool_calls: [{ id: 'a', function: { name: 'Bash', arguments: '{"command":"/tmp/explicit-a"}' } }] }),
+      delta({ tool_calls: [{ id: 'b', function: { name: 'Read', arguments: '{"file_path":' } }] }),
+      delta({ tool_calls: [{ function: { arguments: '"/tmp/unlabelled"}' } }] }),
+      delta({}, 'tool_calls'),
+    ]);
+    const rMultiNoIdx = await call({ stream: false });
+    assert.equal(rMultiNoIdx.status, 502);
+    assert.match(rMultiNoIdx.text, /序号冲突/);
+    assert.ok(!rMultiNoIdx.text.includes('"tool_use"'));
+
+    // 9) 对照：单个不带 index 的调用，后续无 id 无 index 分片只有唯一候选，正常拼接通过
+    script = (_req, res) => sse(res, [
+      delta({ tool_calls: [{ id: 'only_one', function: { name: 'Read', arguments: '{"file_path":' } }] }),
+      delta({ tool_calls: [{ function: { arguments: '"/tmp/solo"}' } }] }),
+      delta({}, 'tool_calls'),
+    ]);
+    const rSoloNoIdx = await call();
+    assert.equal(rSoloNoIdx.status, 200);
+    assert.ok(!rSoloNoIdx.events.some((e) => e.type === 'error'));
+    assert.deepEqual(rSoloNoIdx.events.filter((e) => e.delta?.type === 'input_json_delta').map((e) => JSON.parse(e.delta.partial_json)), [{ file_path: '/tmp/solo' }]);
   } finally {
     stopApiBridge();
     upstream.close();
