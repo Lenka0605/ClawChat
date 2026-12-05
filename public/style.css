@@ -731,12 +731,41 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 .live-context-hint { margin-top: 6px; color: var(--muted); font-size: 11px; line-height: 1.45; opacity: 0.85; }
 
 /* ---------- 输入区 ---------- */
-#composer { position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; padding: 6px 16px 14px; pointer-events: none; }
+#composer {
+  --composer-px: 16px;
+  --composer-pb: 14px;
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; padding: 6px 0 0; pointer-events: none;
+}
 #composer > * { pointer-events: auto; }
-/* 最底下一小段淡淡地过渡到背景色，输入框下面的字不会和消息混在一起（仿 macOS 的滚动边缘效果） */
-#composer::before {
-  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 56px; z-index: -1; pointer-events: none;
-  background: linear-gradient(to bottom, transparent, var(--bg) 85%);
+#composer > .companions { position: relative; z-index: 1; padding-inline: var(--composer-px); pointer-events: none; }
+/* 输入区主体容器：毛玻璃保护层铺在快捷栏、引用栏、附件区、看图提示和输入框背后，
+   自动跟随高度伸缩，上边缘柔和渐隐（仿 Apple 滚动边缘效果），不遮挡上方像素伙伴 */
+.composer-dock { position: relative; padding: 0 var(--composer-px) var(--composer-pb); pointer-events: none; }
+.composer-dock > * { pointer-events: auto; }
+.composer-dock::before {
+  content: ""; position: absolute; left: 0; right: 0; top: -22px; bottom: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--glass) 58%, transparent) 24px,
+    color-mix(in srgb, var(--glass-strong) 78%, transparent) 68%,
+    var(--glass-strong) 100%
+  );
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.25) 10px, rgba(0, 0, 0, 0.85) 20px, #000 28px, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.25) 10px, rgba(0, 0, 0, 0.85) 20px, #000 28px, #000 100%);
+}
+/* 柔和薄纱层：比模糊层早几像素开始轻柔淡入，消除模糊起点的锐字重影并把底部自然融进背景色 */
+.composer-dock::after {
+  content: ""; position: absolute; left: 0; right: 0; top: -28px; bottom: 0; z-index: -1; pointer-events: none;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in srgb, var(--bg) 14%, transparent) 14px,
+    color-mix(in srgb, var(--bg) 28%, transparent) 30px,
+    color-mix(in srgb, var(--bg) 48%, transparent) 72%,
+    color-mix(in srgb, var(--bg) 78%, transparent) 100%
+  );
 }
 .composer-tools { display: flex; gap: 6px; align-items: center; margin: 0 0 8px 40px; flex-wrap: nowrap; min-height: 22px; overflow-x: auto; scrollbar-width: none; }
 .composer-tools::-webkit-scrollbar { display: none; }
@@ -776,7 +805,7 @@ html.icon-cursor .av-cursor { background-color: #f2f2ef; background-image: url("
 /* 回复某位 AI 时，「不 @ 时」那个下拉换成这句说明；取消回复就换回来（不改群设置） */
 .reply-target-note { font-size: 12px; color: var(--muted); padding: 0 6px; white-space: nowrap; }
 .attachments { display: flex; gap: 8px; margin: 0 0 8px 40px; flex-wrap: wrap; }
-.att { position: relative; width: 64px; height: 64px; border-radius: 12px; overflow: hidden; background: var(--fill); }
+.att { position: relative; width: 64px; height: 64px; border-radius: 12px; overflow: hidden; background: var(--fill); box-shadow: var(--glass-edge), var(--glass-shadow); }
 .att img { width: 100%; height: 100%; object-fit: cover; display: block; cursor: zoom-in; }
 .att.uploading img { opacity: 0.45; }
 .att.error { box-shadow: inset 0 0 0 2px var(--danger); }
@@ -1086,7 +1115,8 @@ dialog.sheet > form, dialog.sheet > .settings { display: flex; flex-direction: c
   .msg-body { max-width: 86%; }
   /* 正在干活的气泡也按 86%：以前它固定 70%，干完变宽，同一句话会跳一下 */
   .msg.live .msg-body { width: min(86%, 680px); }
-  #scroller, #composer { padding-left: 16px; padding-right: 16px; }
+  #scroller { padding-left: 16px; padding-right: 16px; }
+  #composer { --composer-px: 16px; }
   .chip-model { max-width: 110px; }
 }
 
@@ -1094,7 +1124,8 @@ dialog.sheet > form, dialog.sheet > .settings { display: flex; flex-direction: c
 @media (max-width: 680px) {
   #sidebar { width: 188px; }
   #room-head { padding-left: 12px; padding-right: 6px; gap: 6px; }
-  #scroller, #composer { padding-left: 12px; padding-right: 12px; }
+  #scroller { padding-left: 12px; padding-right: 12px; }
+  #composer { --composer-px: 12px; }
 }
 
 /* 再窄一档（390 左右）：顶栏只留最要紧的，搜索、设置不能被挤到窗口外面去 */
@@ -1368,8 +1399,18 @@ dialog.prefs { width: min(640px, calc(100vw - 32px)); border-radius: 12px; }
 /* 系统不支持背景模糊（比如关了显卡加速的 Windows）：玻璃直接用实色，免得后面的字透出来 */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root:root:root { --glass: var(--bg); --glass-strong: var(--bg); --menu-bg: var(--sheet); --sheet-glass: var(--sheet); }
+  .composer-dock::before { display: none; }
+  .composer-dock::after { top: -20px; background: linear-gradient(to bottom, transparent 0%, var(--bg) 20px, var(--bg) 100%); }
+}
+/* 系统开了「减少透明度」：输入区保护层和控件都关闭模糊，改用柔和过渡到实底的遮罩 */
+@media (prefers-reduced-transparency: reduce) {
+  #composer { --glass: var(--control); --glass-strong: var(--control); --glass-blur: none; --lg-fill: var(--control); --lg-blur: none; }
+  .composer-dock::before { display: none; }
+  .composer-dock::after { top: -20px; background: linear-gradient(to bottom, transparent 0%, var(--bg) 20px, var(--bg) 100%); }
 }
 :root.theme-swap.theme-swap { --glass: var(--bg); --glass-strong: var(--bg); --menu-bg: var(--sheet); --sheet-glass: var(--sheet); }
+:root.theme-swap .composer-dock::before { display: none; }
+:root.theme-swap .composer-dock::after { top: -20px; background: linear-gradient(to bottom, transparent 0%, var(--bg) 20px, var(--bg) 100%); }
 
 .confirm-text { margin: 0; font-size: 13px; line-height: 1.65; white-space: pre-line; max-width: 380px; }
 
@@ -1700,7 +1741,7 @@ dialog.spot { width: min(780px, calc(100vw - 48px)); margin: 8vh auto auto; bord
 
   /* 消息和输入区：字大一点，按钮手指好点；底部横条留白 */
   #scroller { padding-left: 12px; padding-right: 12px; }
-  #composer { padding: 6px 10px calc(8px + env(safe-area-inset-bottom)); }
+  #composer { --composer-px: 10px; --composer-pb: calc(8px + env(safe-area-inset-bottom)); }
   /* 模型按钮和私聊按钮长得像：手机上把「模型」两个字留着，分得清 */
   #room-head .model-more .chip-model { display: inline; }
   /* 输入框上面的工具只占一行：@ 按钮带头像和短名字，放不下就横着滑；「接着上一位」和「停止」固定在右边 */
