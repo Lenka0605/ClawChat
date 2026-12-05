@@ -55,6 +55,9 @@ const S = {
   engines: {},
   updatingEngines: {}, // 正在手动更新的程序：engine -> true（避免后台异步重画把禁用中的按钮恢复可点）
   engineUpdates: { status: 'idle', items: {}, checkedAt: 0, forcing: false }, // 各程序官方新版检查结果
+  engineUpdateJob: null, // 批量一键更新任务快照（运行中或最近一次完成，关闭设置重开可恢复）
+  batchUpdateStarting: false, // 正在发起 POST /api/engines/update-all
+  dismissedBatchJobId: '', // 用户手动点「收起」的已完成任务 id
   installing: {}, // 正在安装的程序：engine -> true（安装过程由服务端跑，完成前会推 installing 事件）
   loggingIn: {}, // 正在等登录的程序：engine -> true
   loginLinks: {}, // 点过登录后官方命令打印出来的登录网址：engine -> { url, code }（浏览器没自动打开时用）
@@ -1653,6 +1656,193 @@ function refreshEngineUpdates(force = false) {
   return task;
 }
 
+// 去重后的实际可更新 CLI 数量（Claude Code、DeepSeek、GLM、API 合并算 1 个）
+function updateAllCandidateCount() {
+  const items = S.engineUpdates?.items || {};
+  return ENGINE_UPDATE_WATCH.filter((k) => S.engines[k]?.path && items[k]?.status === 'update').length;
+}
+
+function isNewerBatchJob(prev, next) {
+  if (!next) return false;
+  if (!prev || prev.id !== next.id) return true;
+  if (prev.status === 'done' && next.status !== 'done') return false;
+  if (next.status === 'done' && prev.status !== 'done') return true;
+  const pc = Number(prev.completed) || 0;
+  const nc = Number(next.completed) || 0;
+  if (nc !== pc) return nc > pc;
+  const pr = (prev.items || []).filter((x) => x.status === 'running').length;
+  const nr = (next.items || []).filter((x) => x.status === 'running').length;
+  return nr >= pr;
+}
+
+function applyEngineUpdateJob(nextJob, { allowEmpty = false } = {}) {
+  const prev = S.engineUpdateJob;
+  if (!nextJob) {
+    if (allowEmpty && prev) {
+      S.engineUpdateJob = null;
+      if ($('#dlg-settings')?.open) renderEngineBatch();
+    }
+    return;
+  }
+  if (!isNewerBatchJob(prev, nextJob)) return;
+  const justFinished = prev?.id === nextJob.id && prev.status !== 'done' && nextJob.status === 'done';
+  if (nextJob.status === 'running' && S.dismissedBatchJobId === nextJob.id) S.dismissedBatchJobId = '';
+  S.engineUpdateJob = nextJob;
+  if ($('#dlg-settings')?.open) {
+    renderEngines();
+    renderEngineBatch();
+  }
+  if (justFinished) {
+    renderShell();
+    if (enginesPanelVisible()) refreshEngineUpdates(false);
+  }
+}
+
+let engineUpdateJobInflight = null;
+function refreshEngineUpdateJob() {
+  if (engineUpdateJobInflight) return engineUpdateJobInflight;
+  const task = api('GET', '/api/engines/update-all')
+    .then((res) => {
+      if (res?.engines) applyEngines(res.engines, { recheck: false });
+      applyEngineUpdateJob(res?.job || null, { allowEmpty: true });
+    })
+    .catch(() => {})
+    .finally(() => {
+      if (engineUpdateJobInflight === task) engineUpdateJobInflight = null;
+    });
+  engineUpdateJobInflight = task;
+  return task;
+}
+
+async function startBatchEngineUpdate() {
+  if (S.batchUpdateStarting || S.engineUpdateJob?.status === 'running') return;
+  if (Object.keys(S.updatingEngines).length > 0) return;
+  S.batchUpdateStarting = true;
+  renderEngines();
+  renderEngineBatch();
+  try {
+    const res = await api('POST', '/api/engines/update-all');
+    if (res?.engines) applyEngines(res.engines, { recheck: false });
+    if (res?.job) {
+      if (S.dismissedBatchJobId === res.job.id) S.dismissedBatchJobId = '';
+      applyEngineUpdateJob(res.job);
+    } else if (res?.empty) {
+      toast(tr('目前没有需要更新的程序'), 4000);
+      refreshEngineUpdates(false);
+    }
+  } catch (err) {
+    toast(err.message || tr('批量更新启动失败'), 5000);
+  } finally {
+    S.batchUpdateStarting = false;
+    renderEngines();
+    renderEngineBatch();
+  }
+}
+
+function batchSummaryText(job) {
+  const s = job.summary || {};
+  const parts = [];
+  if (s.updated > 0) parts.push(tr('已更新 {n} 项', { n: s.updated }));
+  if (s.skippedBusy > 0) parts.push(tr('忙碌跳过 {n} 项', { n: s.skippedBusy }));
+  if (s.failed > 0) parts.push(tr('失败 {n} 项', { n: s.failed }));
+  if (!parts.length) return tr('批量更新已完成');
+  const sep = I18N.lang === 'en' ? ', ' : '，';
+  return tr('批量更新完成：{detail}', { detail: parts.join(sep) });
+}
+
+function renderEngineBatch() {
+  const btn = $('#btn-update-all');
+  const box = $('#engine-batch-box');
+  const job = S.engineUpdateJob;
+  const running = job?.status === 'running';
+  const starting = !!S.batchUpdateStarting;
+  const singleBusy = Object.keys(S.updatingEngines).length > 0;
+  const count = updateAllCandidateCount();
+
+  if (btn) {
+    if (running) {
+      btn.hidden = false;
+      btn.disabled = true;
+      btn.classList.remove('has-update');
+      btn.textContent = tr('更新中（{done}/{total}）', { done: job.completed || 0, total: job.total || 0 });
+    } else if (starting) {
+      btn.hidden = false;
+      btn.disabled = true;
+      btn.classList.remove('has-update');
+      btn.textContent = tr('正在准备更新…');
+    } else if (count > 0) {
+      btn.hidden = false;
+      btn.disabled = singleBusy;
+      btn.classList.add('has-update');
+      btn.textContent = tr('更新全部（{n}）', { n: count });
+    } else {
+      btn.hidden = true;
+      btn.disabled = false;
+      btn.classList.remove('has-update');
+    }
+  }
+
+  if (!box) return;
+  if (!job || (job.status === 'done' && S.dismissedBatchJobId === job.id)) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  box.hidden = false;
+  const total = Math.max(1, Number(job.total) || (job.items || []).length || 1);
+  const done = Math.min(total, Number(job.completed) || 0);
+  const pct = job.status === 'done' ? 100 : Math.round((done / total) * 100);
+  const curItem = (job.items || []).find((it) => it.engine === job.current || it.status === 'running');
+  const headTitle = running
+    ? tr('正在依次更新程序（{done}/{total}）', { done, total })
+    : batchSummaryText(job);
+  const headSub = running
+    ? curItem
+      ? tr('正在更新 {name} · 关闭设置后后台继续', { name: curItem.name })
+      : tr('关闭设置后后台继续')
+    : '';
+  const statusLabel = {
+    pending: tr('等待中'),
+    running: tr('更新中…'),
+    updated: tr('已更新'),
+    skipped_busy: tr('忙碌跳过'),
+    failed: tr('更新失败'),
+  };
+  const rowsHtml = (job.items || []).map((it) => {
+    const avatarId = it.engine === 'codex' ? 'gpt' : it.engine;
+    const ver = it.from && it.to && it.from !== it.to ? `${it.from} → ${it.to}` : it.to || it.from || '';
+    const shared = it.engine === 'claude' ? `<span class="batch-shared">${esc(tr('含 DeepSeek、GLM、API'))}</span>` : '';
+    const note = (it.status === 'skipped_busy' || it.status === 'failed') && it.message
+      ? `<small class="batch-item-msg">${esc(it.message)}</small>`
+      : '';
+    return `<div class="batch-item is-${esc(it.status)}">
+      ${avatarHtml(avatarId)}
+      <span class="batch-item-main">
+        <span class="batch-item-top"><b>${esc(it.name || it.engine)}</b>${shared}${ver ? `<span class="batch-ver">${esc(ver)}</span>` : ''}</span>
+        ${note}
+      </span>
+      <span class="batch-badge is-${esc(it.status)}">${esc(statusLabel[it.status] || it.status)}</span>
+    </div>`;
+  }).join('');
+
+  box.innerHTML = `<div class="batch-head">
+      <div class="batch-head-text">
+        <span class="batch-title">${running ? '<span class="engine-ver-dot batch-pulse" aria-hidden="true"></span>' : ''}${esc(headTitle)}</span>
+        ${headSub ? `<small class="batch-sub">${esc(headSub)}</small>` : ''}
+      </div>
+      ${running ? '' : `<button type="button" class="link-btn batch-dismiss" id="btn-batch-dismiss">${esc(tr('收起'))}</button>`}
+    </div>
+    ${running ? `<div class="batch-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}"><span style="width:${pct}%"></span></div>` : ''}
+    <div class="batch-items">${rowsHtml}</div>`;
+  const dismiss = box.querySelector('#btn-batch-dismiss');
+  if (dismiss) {
+    dismiss.onclick = () => {
+      S.dismissedBatchJobId = job.id;
+      renderEngineBatch();
+    };
+  }
+}
+
 function renderEngines() {
   // 侧栏底部：一切正常时什么都不显示；有聊天用到的程序找不到（或者 DeepSeek 没填 Key）才亮一个黄色提醒
   const used = new Set(S.rooms.flatMap((r) => r.members.map(baseOf)));
@@ -1708,16 +1898,19 @@ function renderEngines() {
     const updateTarget = BYOK[key] || key === 'api' ? 'claude' : key;
     const updInfo = engineUpdateEntry(key);
     const hasUpdate = updInfo?.status === 'update';
-    const busyUpdate = !!S.updatingEngines[updateTarget];
-    const updateBtnCls = `secondary engine-update${hasUpdate ? ' has-update' : ''}`;
+    const batchRunning = !!(S.batchUpdateStarting || S.engineUpdateJob?.status === 'running');
+    const batchActiveHere = S.engineUpdateJob?.status === 'running' && S.engineUpdateJob?.current === updateTarget;
+    const busyUpdate = !!S.updatingEngines[updateTarget] || batchActiveHere;
+    const disableUpdate = busyUpdate || batchRunning;
+    const updateBtnCls = `secondary engine-update${hasUpdate && !batchRunning ? ' has-update' : ''}`;
     const updateBtnLabel = busyUpdate ? tr('更新中…') : tr('更新');
     let action = '';
     if (CAN_INSTALL.includes(key) && !installed) action = installButtonHtml('secondary', key);
     else if (BYOK[key] && !installed) action = installButtonHtml('secondary', 'claude');
     else if (loggedOut && LOGIN_NAMES[key] && isLocalHost()) action = `<button class="secondary engine-login" data-login="${key}"${busyLogin ? ' disabled' : ''}>${busyLogin ? tr('等待登录…') : tr('登录')}</button>`;
-    else if (installed && !loggedOut && !BYOK[key] && key !== 'api') action = `<button class="${updateBtnCls}" data-engine="${key}"${busyUpdate ? ' disabled' : ''}>${updateBtnLabel}</button>`;
+    else if (installed && !loggedOut && !BYOK[key] && key !== 'api') action = `<button class="${updateBtnCls}" data-engine="${key}"${disableUpdate ? ' disabled' : ''}>${updateBtnLabel}</button>`;
     // DeepSeek、GLM、API 借 Claude Code 干活：它们这一行的「更新」更新的就是 Claude Code
-    else if ((BYOK[key] || key === 'api') && S.engines.claude?.path) action = `<button class="${updateBtnCls}" data-engine="claude" title="${esc(tr('{name} 借 Claude Code 干活，更新的就是 Claude Code', { name }))}"${busyUpdate ? ' disabled' : ''}>${updateBtnLabel}</button>`;
+    else if ((BYOK[key] || key === 'api') && S.engines.claude?.path) action = `<button class="${updateBtnCls}" data-engine="claude" title="${esc(tr('{name} 借 Claude Code 干活，更新的就是 Claude Code', { name }))}"${disableUpdate ? ' disabled' : ''}>${updateBtnLabel}</button>`;
     const verMeta = engineUpdateMetaHtml(key, e);
     // 浏览器没自动打开时：官方命令打印出来的登录网址（有验证码的话一起显示）
     const extra = link && loggedOut
@@ -1790,6 +1983,7 @@ function renderEngines() {
   }).join('');
   // 欢迎页「和 XX 单聊」：这台电脑上用不了的（没装、没登录、没填 Key）不出现
   document.querySelectorAll('[data-solo]').forEach((b) => (b.hidden = !memberReady(b.dataset.solo)));
+  renderEngineBatch();
 }
 
 // ---------------- 订阅用量（设置 → 程序与模型最上面） ----------------
@@ -3826,6 +4020,7 @@ function applyState(st) {
   rebuildMembers();
   S.defaults = st.defaults || {};
   applyEngines(st.engines || {});
+  if (enginesPanelVisible()) refreshEngineUpdateJob();
   S.usage = st.usage || {};
   S.projectsDir = st.projectsDir || '';
   S.platform = st.platform || '';
@@ -4469,6 +4664,10 @@ function handleEvent(ev) {
         syncMemberFields(); // 登录、安装完成时，建群提示跟着更新
       }
       offerClaudeCode('start');
+      break;
+    case 'engine-update-all':
+      if (ev.engines) applyEngines(ev.engines, { recheck: false });
+      applyEngineUpdateJob(ev.job || null);
       break;
     case 'installing':
       S.installing[ev.engine] = !!ev.on;
@@ -5814,8 +6013,10 @@ async function submitCustomModel(e) {
 
 // 一键更新 Claude Code / Codex：新模型常常要新版本才看得到
 async function updateEngine(engine, btn) {
+  if (S.batchUpdateStarting || S.engineUpdateJob?.status === 'running') return;
   const name = { codex: 'Codex', grok: 'Grok Build', cursor: 'Cursor CLI', gemini: 'Gemini' }[engine] || 'Claude Code';
   S.updatingEngines[engine] = true;
+  renderEngineBatch();
   // 同一个程序的按钮一起灰掉（Claude Code 那四个）
   for (const b of document.querySelectorAll(`.engine-update[data-engine="${engine}"]`)) {
     b.disabled = true;
@@ -5873,6 +6074,7 @@ function showSettingsTab(tab) {
   if (tab === 'engines') {
     refreshEngines(true);
     refreshEngineUpdates(false);
+    refreshEngineUpdateJob();
   }
 }
 
@@ -8090,6 +8292,7 @@ function bind() {
       openSettings();
     }
   });
+  $('#btn-update-all')?.addEventListener('click', startBatchEngineUpdate);
   $('#set-engines').addEventListener('click', (e) => {
     const b = e.target.closest('.engine-update');
     if (b) return updateEngine(b.dataset.engine, b);

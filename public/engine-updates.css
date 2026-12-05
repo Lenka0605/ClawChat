@@ -85,3 +85,234 @@
     gap: 4px 6px;
   }
 }
+
+/* 「程序」标题栏与「更新全部（N）」按钮 */
+.engines-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.engines-section-head h3 {
+  margin: 0;
+}
+
+.engine-update-all-btn {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 11.5px;
+  font-weight: 500;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex: none;
+}
+
+.engine-update-all-btn.has-update:not(:disabled) {
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--accent) 38%, transparent);
+}
+
+.engine-update-all-btn.has-update:not(:disabled):hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.engine-update-all-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* 批量更新进度与每项结果卡片 */
+.engine-batch-box {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+}
+
+.engine-batch-box[hidden] {
+  display: none;
+}
+
+.engine-batch-box > * + * {
+  border-top: 0;
+}
+
+.batch-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.batch-head-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.batch-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.batch-pulse {
+  background: var(--accent);
+  animation: engine-ver-pulse 1.2s ease-in-out infinite;
+}
+
+.batch-sub {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.batch-dismiss {
+  font-size: 11.5px;
+  flex: none;
+  padding: 0;
+}
+
+.batch-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.batch-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.24s ease;
+}
+
+.batch-items {
+  display: grid;
+  border-top: 0.5px solid var(--line);
+  padding-top: 4px;
+}
+
+.batch-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  min-width: 0;
+}
+
+.batch-item + .batch-item {
+  border-top: 0.5px solid var(--line);
+}
+
+.batch-item > .avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  flex: none;
+}
+
+.batch-item-main {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.batch-item-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.batch-item-top b {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.batch-shared {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.batch-ver {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.batch-item-msg {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.batch-item.is-failed .batch-item-msg {
+  color: var(--danger);
+}
+
+.batch-badge {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  color: var(--muted);
+  background: var(--fill);
+}
+
+.batch-badge.is-running {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.batch-badge.is-updated {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 14%, transparent);
+}
+
+.batch-badge.is-skipped_busy {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 15%, transparent);
+}
+
+.batch-badge.is-failed {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .batch-pulse {
+    animation: none;
+    opacity: 0.8;
+  }
+  .batch-bar > span {
+    transition: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .engines-section-head {
+    flex-wrap: wrap;
+  }
+  .engine-update-all-btn {
+    height: 28px;
+    padding: 0 12px;
+    font-size: 12px;
+  }
+  .batch-item {
+    align-items: flex-start;
+  }
+}
