@@ -1366,12 +1366,14 @@ async function api(req, res, url, access = 'local') {
         hub.resetSessions(room.id);
         hub.notice(room.id, tr('项目文件夹改成了：{cwd}', { cwd: patch.cwd }));
       }
+      if (room.joint?.role === 'host' && (patch.name !== undefined || patch.members)) joint.host.pushRoom(room.id);
       hub.emitRooms();
       return send(res, 200, { room });
     }
     if (!sub && method === 'DELETE') {
       const oldSessions = Object.values(store.getState(room.id).sessions);
       hub.stop(room.id);
+      await joint.removeRoom(room);
       store.deleteRoom(room.id);
       hub.removeGrok(room); // Grok、Cursor 的记忆目录跟着群一起删
       hub.removeCursor(room);
