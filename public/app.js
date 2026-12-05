@@ -1718,8 +1718,8 @@ function acceptEngineUpdatePayload({ job, engines, allowEmpty = false, fromSse =
   if (!isNewerBatchJob(prev, job, { allowEqual: fromSse })) return false;
   engineUpdateJobGen += 1;
   engineUpdateJobInflight = null;
-  // 任务真正走到完成：可能是这一页看着它从 running 变 done，也可能是刷新/重开恢复的完成态（prev 还不是 done）
-  const reachedDone = job.status === 'done' && prev?.status !== 'done';
+  // 任务真正走到完成：本页看着它 running→done、刷新/重开恢复的完成态，或断线期间另一个窗口完成了新任务（本地还停在旧的 done）
+  const reachedDone = job.status === 'done' && (prev?.id !== job.id || prev?.status !== 'done');
   if (job.status === 'running' && S.dismissedBatchJobId === job.id) S.dismissedBatchJobId = '';
   if (engines) applyEngines(engines, { recheck: false });
   S.engineUpdateJob = job;
@@ -6852,6 +6852,8 @@ async function loadSessions(room) {
       })
       .join('');
   } catch (err) {
+    // 失败晚到也一样：已经切去别的群、或弹窗关了，别把旧群的错误提示写进当前列表
+    if (S.editing !== room.id || !$('#dlg-room')?.open) return;
     box.innerHTML = `<div class="list-row"><span class="row-text"><small class="error">${esc(err.message)}</small></span></div>`;
   }
 }
@@ -6896,7 +6898,8 @@ async function saveApiKey() {
     if (key) body.key = key;
     if (!base) body.key = '';
     const res = await api('POST', '/api/api/key', body);
-    baseEl.dataset.dirty = ''; // 保存成功，地址框以后可以跟着服务端走
+    // 保存成功：只有地址框还停在保存时那一个值才清除脏标记；期间又改过就留着，别让旧响应把新输入当成已保存
+    if (baseEl.value.trim() === base) baseEl.dataset.dirty = '';
     if (res.engines) applyEngines(res.engines);
     keyEl.value = '';
     toast(
@@ -7396,35 +7399,59 @@ function syncSavedRoomSnapshot(removedIds = [], addedIds = []) {
   const removed = new Set(removedIds);
   const added = new Set(addedIds);
   const active = new Set(AGENT_IDS);
-  const droppedNames = new Set([...removed].map((id) => fieldName('member', id)));
   const agentFromField = (name) => {
     const m = /^(?:member|model|effort)([A-Z][a-z0-9]*)$/.exec(String(name || ''));
     return m ? m[1][0].toLowerCase() + m[1].slice(1) : null;
   };
-  const next = [];
+
+  // 成员勾选字段和换档行都按 AGENT_IDS 的顺序排（和表单 DOM 一致），单独收集后按序放回；
+  // 其余字段保持原顺序。这样新增/移除成员后，未动过的表单仍能和基准完全对得上。
+  const memberValues = new Map(); // agent -> 勾选值（'on'）
+  const autoRows = new Map(); // agent -> 换档行
+  const others = []; // 其余字段（含 folder、非数组的 autoSwitch）
+  let autoSwitchArray = false;
+
   for (const [k, v] of entries) {
-    if (k === 'autoSwitch' && Array.isArray(v)) {
-      const rows = v
-        .filter((row) => active.has(row.agent))
-        .map((row) => (removed.has(row.agent) ? { ...row, hidden: true } : row));
-      // 外部新增的成员补一行默认值，避免保存后和基准对不上、被误判成「有未保存修改」
-      const haveAgents = new Set(rows.map((row) => row.agent));
-      for (const id of added) if (active.has(id) && !haveAgents.has(id)) rows.push({ agent: id, models: null, effort: '', hidden: false });
-      next.push([k, rows]);
+    if (k === 'autoSwitch') {
+      if (Array.isArray(v)) {
+        autoSwitchArray = true;
+        for (const row of v) {
+          if (!row || !active.has(row.agent)) continue;
+          autoRows.set(row.agent, removed.has(row.agent) ? { ...row, hidden: true } : row);
+        }
+      } else {
+        others.push([k, v]); // 非法结构原样保留
+      }
       continue;
     }
-    if (droppedNames.has(k)) continue;
+    if (/^member[A-Z]/.test(k)) {
+      const owner = agentFromField(k);
+      if (owner && active.has(owner) && !removed.has(owner)) memberValues.set(owner, v);
+      continue;
+    }
     const owner = agentFromField(k);
-    if (owner && !active.has(owner)) continue;
-    next.push([k, v]);
+    if (owner && !active.has(owner)) continue; // 已回收的多开号：它的模型/思考字段一起去掉
+    others.push([k, v]);
   }
-  // 外部新增的成员：原来没勾选（FormData 里没有这一项），补上勾选字段
-  const existing = new Set(next.map(([k]) => k));
-  for (const id of added) {
-    const name = fieldName('member', id);
-    if (active.has(id) && !existing.has(name)) next.push([name, 'on']);
+
+  // 外部新增的成员补上勾选
+  for (const id of added) if (active.has(id)) memberValues.set(id, 'on');
+
+  // 成员勾选字段按 AGENT_IDS 顺序重建，放回最前面（和 FormData 顺序一致）
+  const memberEntries = [];
+  for (const id of AGENT_IDS) if (memberValues.has(id)) memberEntries.push([fieldName('member', id), memberValues.get(id)]);
+
+  // 换档行按 AGENT_IDS 顺序重建，removed 的保持隐藏、added 的补默认行
+  if (autoSwitchArray) {
+    const rows = [];
+    for (const id of AGENT_IDS) {
+      if (autoRows.has(id)) rows.push(autoRows.get(id));
+      else if (added.has(id)) rows.push({ agent: id, models: null, effort: '', hidden: false });
+    }
+    others.push(['autoSwitch', rows]);
   }
-  roomFormSnapshot.saved = JSON.stringify(next);
+
+  roomFormSnapshot.saved = JSON.stringify([...memberEntries, ...others]);
 }
 
 // 群设置弹窗打开期间，外部或本窗口改了服务端成员：同步勾选状态（新增的勾上、移除的取消），同时保留用户其他未保存修改
@@ -8260,7 +8287,8 @@ function bind() {
   };
   const userNameInput = $('#user-name-input');
   let userNameSaving = false;
-  let userNameQueued = null; // 保存期间又改的称呼，保存完接着存最后一次
+  let userNameQueued = null; // 保存期间又改的目标称呼（空字符串 = 恢复默认）
+  let userNameQueuedSet = false; // 是否真的有排队的新目标（区分「空字符串」和「没排队」）
   const persistUserName = async (name) => {
     const res = await api('POST', '/api/user-name', { name });
     setUserName(res.userName || '');
@@ -8276,18 +8304,17 @@ function bind() {
       .slice(0, 30)
       .join('');
     userNameInput.value = next;
-    if (next === (S.userName || '')) {
-      userNameQueued = null;
-      return;
-    }
     if (userNameSaving) {
+      // 保存期间又改了（含清空、改回原称呼）：记下最新目标，等当前这次存完接着存，别丢
       userNameQueued = next;
+      userNameQueuedSet = true;
       return;
     }
+    if (next === (S.userName || '')) return;
     userNameSaving = true;
     try {
       let target = next;
-      do {
+      for (;;) {
         try {
           await persistUserName(target);
         } catch (err) {
@@ -8295,11 +8322,15 @@ function bind() {
           toast(err.message);
           return;
         }
+        if (!userNameQueuedSet) break;
         target = userNameQueued;
+        userNameQueuedSet = false;
         userNameQueued = null;
-      } while (target && target !== S.userName);
+        if (target === S.userName) break; // 已经等于刚保存完的值，不用再发一次
+      }
     } finally {
       userNameSaving = false;
+      userNameQueuedSet = false;
       userNameQueued = null;
     }
   };
