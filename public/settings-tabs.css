@@ -1,0 +1,63 @@
+/* 设置顶部页签：一块跟着选中项滑动的背景，内容切换时轻轻淡入。
+   单独样式文件，加载在 style.css 之后；不改原来的按钮结构和 app.js。 */
+#settings-tabs {
+  position: relative;
+  isolation: isolate;
+}
+
+#settings-tabs .prefs-tab-pill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  width: 0;
+  height: 0;
+  border-radius: 7px;
+  background: var(--fill-hover);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 0.28s var(--ease, cubic-bezier(0.25, 0.8, 0.25, 1)),
+    width 0.28s var(--ease, cubic-bezier(0.25, 0.8, 0.25, 1)),
+    height 0.28s var(--ease, cubic-bezier(0.25, 0.8, 0.25, 1)),
+    opacity 0.15s var(--ease, ease);
+}
+
+/* 打开设置、缩放窗口时直接定位，不播放滑动 */
+#settings-tabs.no-tab-anim .prefs-tab-pill {
+  transition: none;
+}
+
+#settings-tabs.has-tab-pill .prefs-tab-pill {
+  opacity: 1;
+}
+
+#settings-tabs button {
+  position: relative;
+  z-index: 1;
+}
+
+/* 选中项自己不再铺底色，底色由滑动的那一块负责；脚本没加载时保留原来的选中底色 */
+#settings-tabs.has-tab-pill button[aria-selected="true"],
+#settings-tabs.has-tab-pill button[aria-selected="true"]:hover {
+  background: transparent;
+}
+
+/* 内容只轻轻淡入、微微上移 2px，不做整页移动 */
+@keyframes settingsTabIn {
+  from { opacity: 0; transform: translateY(2px); }
+  to { opacity: 1; transform: none; }
+}
+
+#dlg-settings.prefs .tab-panel.enter {
+  animation: settingsTabIn 0.2s var(--ease, ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #settings-tabs .prefs-tab-pill {
+    transition: none;
+  }
+  #dlg-settings.prefs .tab-panel.enter {
+    animation: none;
+  }
+}
