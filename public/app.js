@@ -1658,8 +1658,15 @@ function refreshEngineUpdates(force = false) {
   return task;
 }
 
+// 手动检查只读取官方版本信息，不执行安装或更新；正在检查或更新时不重复发起。
+function checkEngineUpdatesManually() {
+  if (S.engineUpdates?.status === 'loading' || S.batchUpdateStarting || S.engineUpdateJob?.status === 'running' || Object.keys(S.updatingEngines).length) return;
+  return refreshEngineUpdates(true);
+}
+
 // 去重后的实际可更新 CLI 数量（Claude Code、DeepSeek、GLM、API 合并算 1 个）
 function updateAllCandidateCount() {
+  if (S.engineUpdates?.status !== 'ready') return 0;
   const items = S.engineUpdates?.items || {};
   return ENGINE_UPDATE_WATCH.filter((k) => S.engines[k]?.path && items[k]?.status === 'update').length;
 }
@@ -1757,6 +1764,7 @@ function refreshEngineUpdateJob() {
 
 async function startBatchEngineUpdate() {
   if (S.batchUpdateStarting || S.engineUpdateJob?.status === 'running') return;
+  if (!updateAllCandidateCount()) return;
   if (Object.keys(S.updatingEngines).length > 0) return;
   S.batchUpdateStarting = true;
   const gen = ++engineUpdateJobGen;
@@ -1801,6 +1809,13 @@ function renderEngineBatch() {
   const running = job?.status === 'running';
   const starting = !!S.batchUpdateStarting;
   const singleBusy = Object.keys(S.updatingEngines).length > 0;
+  const checking = S.engineUpdates?.status === 'loading';
+  const checkBtn = $('#btn-check-engine-updates');
+  if (checkBtn) {
+    checkBtn.disabled = checking || running || starting || singleBusy;
+    checkBtn.textContent = checking ? tr('检查中…') : tr('一键检查更新');
+    checkBtn.setAttribute('aria-busy', String(checking));
+  }
   const count = updateAllCandidateCount();
 
   if (btn) {
@@ -1945,8 +1960,8 @@ function renderEngines() {
     const batchRunning = !!(S.batchUpdateStarting || S.engineUpdateJob?.status === 'running');
     const batchActiveHere = S.engineUpdateJob?.status === 'running' && S.engineUpdateJob?.current === updateTarget;
     const busyUpdate = !!S.updatingEngines[updateTarget] || batchActiveHere;
-    const disableUpdate = busyUpdate || batchRunning;
-    const updateBtnCls = `secondary engine-update${hasUpdate && !batchRunning ? ' has-update' : ''}`;
+    const disableUpdate = busyUpdate || batchRunning || Object.keys(S.updatingEngines).length > 0 || S.engineUpdates?.status !== 'ready' || !hasUpdate;
+    const updateBtnCls = `secondary engine-update${!disableUpdate ? ' has-update' : ''}`;
     const updateBtnLabel = busyUpdate ? tr('更新中…') : tr('更新');
     let action = '';
     if (CAN_INSTALL.includes(key) && !installed) action = installButtonHtml('secondary', key);
@@ -6076,9 +6091,10 @@ async function submitCustomModel(e) {
 // 一键更新 Claude Code / Codex：新模型常常要新版本才看得到
 async function updateEngine(engine, btn) {
   if (S.batchUpdateStarting || S.engineUpdateJob?.status === 'running') return;
+  if (btn?.disabled || Object.keys(S.updatingEngines).length || S.engineUpdates?.status !== 'ready' || engineUpdateEntry(engine)?.status !== 'update') return;
   const name = { codex: 'Codex', grok: 'Grok Build', cursor: 'Cursor CLI', gemini: 'Gemini' }[engine] || 'Claude Code';
   S.updatingEngines[engine] = true;
-  renderEngineBatch();
+  renderEngines();
   // 同一个程序的按钮一起灰掉（Claude Code 那四个）
   for (const b of document.querySelectorAll(`.engine-update[data-engine="${engine}"]`)) {
     b.disabled = true;
@@ -8476,9 +8492,10 @@ function bind() {
     }
   });
   $('#btn-update-all')?.addEventListener('click', startBatchEngineUpdate);
+  $('#btn-check-engine-updates')?.addEventListener('click', checkEngineUpdatesManually);
   $('#set-engines').addEventListener('click', (e) => {
     const b = e.target.closest('.engine-update');
-    if (b) return updateEngine(b.dataset.engine, b);
+    if (b && !b.disabled) return updateEngine(b.dataset.engine, b);
     const l = e.target.closest('[data-login]');
     if (l) loginEngineUI(l.dataset.login);
   });

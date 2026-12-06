@@ -99,7 +99,18 @@
   margin: 0;
 }
 
-.engine-update-all-btn {
+.engines-section-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+
+.engine-update-all-btn,
+.engine-check-updates-btn {
   height: 24px;
   padding: 0 10px;
   font-size: 11.5px;
@@ -119,7 +130,9 @@
   background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
-.engine-update-all-btn:disabled {
+.engine-update-all-btn:disabled,
+.engine-check-updates-btn:disabled,
+#set-engines .engine-update:disabled {
   opacity: 0.6;
   cursor: default;
 }
@@ -307,7 +320,8 @@
   .engines-section-head {
     flex-wrap: wrap;
   }
-  .engine-update-all-btn {
+  .engine-update-all-btn,
+  .engine-check-updates-btn {
     height: 28px;
     padding: 0 12px;
     font-size: 12px;
