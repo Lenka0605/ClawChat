@@ -8,6 +8,13 @@ const send = (ev) => process.stdout.write(`${JSON.stringify(ev)}\n`);
 // 版本号要不低于联合群文件夹档要求的 0.165.0（lib/joint-discussion.js 的 jointFolderVersionSupported），
 // 要测「版本太旧」就设 FAKE_CODEX_VERSION
 if (args[0] === '--version') console.log(`codex-cli ${process.env.FAKE_CODEX_VERSION || '0.165.0'}-fake`);
+else if (args[0] === 'debug' && args[1] === 'models' && process.env.FAKE_CODEX_RPC_SCENARIO === 'speed') {
+  send({ models: [
+    { slug: 'gpt-6.3-astra', visibility: 'list', service_tiers: [{ id: 'fast', description: '2x speed' }] },
+    { slug: 'gpt-6.1-sol', visibility: 'list', service_tiers: [{ id: 'priority', description: '1.5x speed' }] },
+    { slug: 'gpt-standard', visibility: 'list', service_tiers: [] },
+  ] });
+}
 else if (args[0] === 'login') {
   if (process.env.FAKE_CODEX_LOGGED_OUT) { console.error('Not logged in'); process.exitCode = 1; }
   else console.log('Logged in using ChatGPT (fake)');

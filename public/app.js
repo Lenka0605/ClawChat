@@ -942,19 +942,23 @@ function fastSpeed(agent, modelId) {
   return desc ? desc.match(/([\d.]+)x speed/i)?.[1] || '' : null;
 }
 
-function confirmFast(speed) {
+function confirmFast(agent, speed, dm = false) {
+  const name = agentName(agent);
   return askConfirm({
-    title: tr('打开 ChatGPT 快速模式？'),
+    title: dm ? tr('在私聊里为 {name} 打开快速模式？', { name }) : tr('为 {name} 打开快速模式？', { name }),
     text: speed
-      ? tr('快速模式下 ChatGPT 大约快 {speed} 倍，但会按标准速度的 2.5 倍消耗你 ChatGPT 订阅里的额度（另外买的点数按 2 倍算），额度会用得快很多。\n\n适合赶时间时临时打开，忙完记得切回「标准」。只对这个群的 ChatGPT 生效。', { speed })
-      : tr('快速模式下 ChatGPT 会快一些，但会按标准速度的 2.5 倍消耗你 ChatGPT 订阅里的额度（另外买的点数按 2 倍算），额度会用得快很多。\n\n适合赶时间时临时打开，忙完记得切回「标准」。只对这个群的 ChatGPT 生效。'),
+      ? tr('快速模式下 ChatGPT 大约快 {speed} 倍，但会按标准速度的 2.5 倍消耗你 ChatGPT 订阅里的额度（另外买的点数按 2 倍算），额度会用得快很多。\n\n适合赶时间时临时打开，忙完记得切回「标准」。', { speed })
+      : tr('快速模式下 ChatGPT 会快一些，但会按标准速度的 2.5 倍消耗你 ChatGPT 订阅里的额度（另外买的点数按 2 倍算），额度会用得快很多。\n\n适合赶时间时临时打开，忙完记得切回「标准」。'),
     ok: tr('打开快速模式'),
   });
 }
 
 // 通用的确认弹窗：点确认返回 true，取消、按 Esc 都返回 false
 // 确认框：点主按钮返回 true，点 alt（第二个选择，可以不给）返回 'alt'，取消返回 false
-function askConfirm({ title, text, ok, alt = '' }) {
+let pendingConfirm = null;
+async function askConfirm({ title, text, ok, alt = '' }) {
+  // close 事件晚于弹窗消失。等待上一次关闭完成，避免旧事件把下一次确认当成取消。
+  while (pendingConfirm) await pendingConfirm;
   const dlg = $('#dlg-confirm');
   $('#confirm-title').textContent = title;
   $('#confirm-text').textContent = text;
@@ -975,12 +979,14 @@ function askConfirm({ title, text, ok, alt = '' }) {
   $('#btn-confirm-cancel').onclick = () => closeDialog(dlg);
   dlg.showModal();
   reportDragRegions();
-  return new Promise((resolve) =>
+  pendingConfirm = new Promise((resolve) =>
     dlg.addEventListener('close', () => {
+      pendingConfirm = null;
       reportDragRegions();
       resolve(answer);
     }, { once: true }),
   );
+  return pendingConfirm;
 }
 
 // 带一个输入框的小弹窗（新建 / 重命名收纳组）：点确定返回输入的文字，取消、Esc 返回 null
@@ -5820,7 +5826,8 @@ const convRoom = (conv, agent) => {
 // 改设置：在私聊里只改私聊那份（群里不变），在群里改群的
 function settingsPatch(conv, agent, field, value) {
   if (conv.dm) return { dmSettings: { [agent]: { [field]: value } } };
-  const key = { model: 'models', effort: 'efforts', fast: 'fast' }[field];
+  if (field === 'fast') return { fast: { [agent]: value } };
+  const key = { model: 'models', effort: 'efforts' }[field];
   return { [key]: { ...conv.room[key], [agent]: value } };
 }
 
@@ -5831,9 +5838,18 @@ async function patchSettings(conv, body) {
 
 const scopeText = (conv) => (conv.dm ? tr('（只改私聊，群里不变）') : '');
 
+// 恢复跟随群设置、换回支持快速的模型，都可能让原先的标准速度变成快速。
+function confirmInheritedFast(conv, agent, owner, model = owner.models?.[agent]) {
+  if (conv.room.joint || !owner.fast?.[agent]) return true;
+  const current = convRoom(conv, agent);
+  if (current.fast?.[agent] && fastSpeed(agent, current.models?.[agent]) !== null) return true;
+  const speed = fastSpeed(agent, model);
+  return speed === null || confirmFast(agent, speed, conv.dm);
+}
+
 async function resetDmSettings(agent) {
   const conv = currentConv();
-  if (!conv?.dm) return;
+  if (!conv?.dm || !(await confirmInheritedFast(conv, agent, conv.room))) return;
   try {
     await patchSettings(conv, { dmSettings: { [agent]: null } });
     toast(tr('私聊里的 {name} 恢复成和群里一样的设置', { name: agentName(agent) }));
@@ -5848,6 +5864,8 @@ async function resetDmSettings(agent) {
 async function resetAiTier(agent) {
   const conv = currentConv();
   if (!conv) return;
+  const owner = conv.dm ? dmView(conv.room, agent) : conv.room;
+  if (!(await confirmInheritedFast(conv, agent, owner))) return;
   try {
     await patchSettings(conv, { resetAiTier: [agent] });
     toast(tr('{name} 恢复成你设的档', { name: agentName(agent) }));
@@ -5861,6 +5879,8 @@ async function resetAiTier(agent) {
 async function switchEffort(agent, id) {
   const conv = currentConv();
   if (!conv) return;
+  const owner = conv.dm ? dmView(conv.room, agent) : conv.room;
+  if (!(await confirmInheritedFast(conv, agent, owner))) return;
   try {
     // 从顶栏菜单手动选的：即使选的正好是老板原来那档，也要清掉 AI 自选档
     await patchSettings(conv, { ...settingsPatch(conv, agent, 'effort', id), resetAiTier: [agent] });
@@ -5906,7 +5926,7 @@ function modelChipHtml(a, room) {
   const ai = aiTierFor(room, a, room);
   const model = room.models?.[a] || '';
   const effort = effortShortName(a, model, room.efforts?.[a]);
-  const fast = !!room.fast?.[a] && fastSpeed(a, model) !== null;
+  const fast = !room.joint && !!room.fast?.[a] && fastSpeed(a, model) !== null;
   const level = heavyLevel(sessionImages(room.id, a));
   const warn = level
     ? `<span class="chip-warn${level > 1 ? ' bad' : ''}" title="${esc(tr('会话里存了约 {size}MB 图片，越来越慢，点开换新会话', { size: (sessionImages(room.id, a) / 1048576).toFixed(1) }))}"></span>`
@@ -5983,7 +6003,7 @@ function openModelMenu(agent, chip) {
     html += menuItemHtml('data-pick-effort=""', def ? tr('默认 · {label}', { label: esc(def) }) : tr('默认'), tr('跟随自己的设置'), !curEffort);
     html += efforts.map((id) => menuItemHtml(`data-pick-effort="${esc(id)}"`, esc(EFFORT_LABEL[id] || id), EFFORT_HINT[id] || '', id === curEffort)).join('');
   }
-  const speed = fastSpeed(agent, cur);
+  const speed = room.joint ? null : fastSpeed(agent, cur);
   if (speed !== null) {
     const on = !!room.fast?.[agent];
     html += `<div class="menu-sep"></div><div class="menu-section">${tr('速度')}</div>`;
@@ -6029,8 +6049,9 @@ function pickFromMenu(item) {
 
 async function switchFast(agent, on) {
   const conv = currentConv();
-  if (!conv) return;
-  if (on && !(await confirmFast(fastSpeed(agent, convRoom(conv, agent).models?.[agent])))) return;
+  if (!conv || conv.room.joint) return;
+  const speed = fastSpeed(agent, convRoom(conv, agent).models?.[agent]);
+  if (on && (speed === null || !(await confirmFast(agent, speed, conv.dm)))) return;
   try {
     await patchSettings(conv, settingsPatch(conv, agent, 'fast', on));
     const vars = { name: agentName(agent), scope: scopeText(conv) };
@@ -6993,15 +7014,17 @@ function formField(name) {
 // 表单里每位的字段名：memberClaude、modelGpt、effortDeepseek…
 const fieldName = (prefix, agent) => `${prefix}${agent[0].toUpperCase()}${agent.slice(1)}`;
 
+// 只记录本次打开表单后明确改过的速度。换模型、勾选成员和保存前都会重绘速度列表。
+let speedDraft = new Map();
+
 function fillModelOptions(room) {
+  speedDraft = new Map();
   const models = room?.models || S.defaults.models || {};
   const efforts = room?.efforts || S.defaults.efforts || {};
   for (const a of AGENT_IDS) {
     formField(fieldName('model', a)).outerHTML = modelSelectHtml(a, models[a], `name="${fieldName('model', a)}" data-pair="${a}"`);
     formField(fieldName('effort', a)).outerHTML = effortSelectHtml(a, models[a], efforts[a], `name="${fieldName('effort', a)}"`);
   }
-  formField('fastGpt').value = room?.fast?.gpt ? '1' : '';
-  refreshSpeedField();
   fitSelects();
 }
 
@@ -7019,16 +7042,26 @@ function fillModelOptionsFor(room, agents) {
   fitSelects();
 }
 
-// 群设置里单独的「速度」分区：ChatGPT 在群里、当前模型支持快速模式才显示
+// 群设置里单独的「速度」分区：ChatGPT（含多开）每一位独立选速度，只有当前模型支持快速模式才显示这一行
 function refreshSpeedField() {
-  const speed = fastSpeed('gpt', formField('modelGpt').value);
-  // 联合群里 ChatGPT 一律标准速度，这一栏选了也不生效，不显示
-  $('#speed-fields').hidden = speed === null || !formField('memberGpt').checked || !!roomById(S.editing)?.joint;
-  if (speed === null) formField('fastGpt').value = '';
-  formField('fastGpt').options[1].textContent = speed ? tr('快速 · 约 {speed} 倍速', { speed }) : tr('快速 · 更快');
-  $('#speed-hint').textContent = speed
-    ? tr('快速模式下 ChatGPT 大约快 {speed} 倍，但会按标准速度的 2.5 倍消耗你 ChatGPT 订阅里的额度（OpenAI 官方数据），所以默认用标准速度。聊天窗口顶部 ChatGPT 的按钮里也能随时切换。', { speed })
-    : tr('快速模式下 ChatGPT 会快一些，但会按标准速度的 2.5 倍消耗你 ChatGPT 订阅里的额度（OpenAI 官方数据），所以默认用标准速度。聊天窗口顶部 ChatGPT 的按钮里也能随时切换。');
+  const room = roomById(S.editing);
+  const list = $('#speed-list');
+  const gpts = room?.joint ? [] : AGENT_IDS.filter((a) => baseOf(a) === 'gpt' && formField(fieldName('member', a))?.checked);
+  list.innerHTML = gpts
+    .map((a) => {
+      const speed = fastSpeed(a, formField(fieldName('model', a))?.value);
+      if (speed === null) return ''; // 当前模型不支持快速：这一位不显示
+      const on = speedDraft.get(a) ?? !!room?.fast?.[a];
+      const name = fieldName('fast', a);
+      const label = speed ? tr('快速 · 约 {speed} 倍速', { speed }) : tr('快速 · 更快');
+      return `<div class="form-row"><span class="with-icon">${avatarHtml(a)}<span>${esc(agentName(a))}</span></span>
+        <select name="${esc(name)}" data-speed="${esc(a)}" aria-label="${esc(agentName(a))}"><option value="">${tr('标准')}</option><option value="1"${on ? ' selected' : ''}>${esc(label)}</option></select></div>`;
+    })
+    .join('');
+  $('#speed-fields').hidden = !list.childElementCount;
+  if (!list.childElementCount) return;
+  $('#speed-hint').textContent = tr('快速模式下 ChatGPT 会快一些，但会按标准速度的 2.5 倍消耗你 ChatGPT 订阅里的额度（OpenAI 官方数据），所以默认用标准速度。聊天窗口顶部 ChatGPT 的按钮里也能随时切换。');
+  fitSelects();
 }
 
 // 设置弹窗里换了模型：思考强度的选项跟着换（新模型不支持原来的强度就退回默认）
@@ -7049,6 +7082,8 @@ async function switchModel(agent, id, custom = false) {
     openCustomModel(agent);
     return;
   }
+  const owner = conv.dm ? dmView(conv.room, agent) : conv.room;
+  if (!(await confirmInheritedFast(conv, agent, owner, id))) return;
   try {
     // 从顶栏菜单手动选的：即使选的正好是老板原来那档，也要清掉 AI 自选档
     await patchSettings(conv, { ...settingsPatch(conv, agent, 'model', id), custom: custom ? [agent] : [], resetAiTier: [agent] });
@@ -7347,7 +7382,7 @@ async function submitDialog(e) {
     maxAutoTurns: Number(formField('maxAutoTurns').value),
     models: Object.fromEntries(AGENT_IDS.map((a) => [a, formField(fieldName('model', a)).value])),
     efforts: Object.fromEntries(AGENT_IDS.map((a) => [a, formField(fieldName('effort', a)).value])),
-    fast: { gpt: !$('#speed-fields').hidden && formField('fastGpt').value === '1' },
+    fast: Object.fromEntries([...speedDraft].filter(([a]) => members.includes(a) && formField(fieldName('fast', a)))),
   };
   body.folder = $('#set-folder').value || null; // 传 null 就是移出收纳组
   if (S.editing && roomById(S.editing)?.joint) {
@@ -7429,7 +7464,7 @@ function syncSavedRoomSnapshot(removedIds = [], addedIds = []) {
   if (!Array.isArray(savedEntries)) return;
   const active = new Set(AGENT_IDS);
   const agentFromField = (name) => {
-    const m = /^(?:member|model|effort)([A-Z][a-z0-9]*)$/.exec(String(name || ''));
+    const m = /^(?:member|model|effort|fast)([A-Z][a-z0-9]*)$/.exec(String(name || ''));
     return m ? m[1][0].toLowerCase() + m[1].slice(1) : null;
   };
   // 当前快照只用来取新增成员（尤其多开号）的模型/思考当前值
@@ -7446,6 +7481,7 @@ function syncSavedRoomSnapshot(removedIds = [], addedIds = []) {
   const memberValues = new Map(); // agent -> 'on'
   const modelValues = new Map(); // agent -> 模型
   const effortValues = new Map(); // agent -> 思考
+  const fastValues = new Map(); // agent -> 速度（'1' 或 ''）
   const others = []; // 非成员字段，保持旧顺序
   let modelEffortAnchor = -1; // 模型/思考字段应插回 others 的位置（第一个 model/effort 之前）
   let autoSwitch = null;
@@ -7470,10 +7506,16 @@ function syncSavedRoomSnapshot(removedIds = [], addedIds = []) {
       else effortValues.set(owner, v);
       continue;
     }
+    if (/^fast[A-Z]/.test(k)) {
+      const owner = agentFromField(k);
+      if (!owner || !active.has(owner) || removed.has(owner)) continue; // 已回收/移除成员的速度档一起去掉
+      fastValues.set(owner, v);
+      continue;
+    }
     others.push([k, v]);
   }
 
-  // 外部新增成员补上勾选，模型/思考用当前表单里的值
+  // 外部新增成员补上勾选，模型/思考/速度用当前表单里的值
   for (const id of added) {
     if (!active.has(id)) continue;
     memberValues.set(id, 'on');
@@ -7481,20 +7523,25 @@ function syncSavedRoomSnapshot(removedIds = [], addedIds = []) {
     if (curMap.has(mn)) modelValues.set(id, curMap.get(mn));
     const en = fieldName('effort', id);
     if (curMap.has(en)) effortValues.set(id, curMap.get(en));
+    const fn = fieldName('fast', id);
+    if (curMap.has(fn)) fastValues.set(id, curMap.get(fn));
   }
 
   // 成员勾选按 AGENT_IDS 顺序（和 FormData 里 member 字段的顺序一致）
   const memberEntries = [];
   for (const id of AGENT_IDS) if (memberValues.has(id)) memberEntries.push([fieldName('member', id), memberValues.get(id)]);
 
-  // 模型/思考按 AGENT_IDS 顺序交错（modelX, effortX, modelY, effortY…）
+  // 模型/思考按 AGENT_IDS 顺序交错（modelX, effortX, modelY, effortY…），速度档紧跟在后面
   const modelEffortEntries = [];
+  const fastEntries = [];
   for (const id of AGENT_IDS) {
     if (modelValues.has(id)) modelEffortEntries.push([fieldName('model', id), modelValues.get(id)]);
     if (effortValues.has(id)) modelEffortEntries.push([fieldName('effort', id), effortValues.get(id)]);
+    if (fastValues.has(id)) fastEntries.push([fieldName('fast', id), fastValues.get(id)]);
   }
-  if (modelEffortAnchor >= 0) others.splice(modelEffortAnchor, 0, ...modelEffortEntries);
-  else if (modelEffortEntries.length) others.push(...modelEffortEntries);
+  const combinedModelFields = [...modelEffortEntries, ...fastEntries];
+  if (modelEffortAnchor >= 0) others.splice(modelEffortAnchor, 0, ...combinedModelFields);
+  else if (combinedModelFields.length) others.push(...combinedModelFields);
 
   const next = [...memberEntries, ...others];
 
@@ -7538,6 +7585,7 @@ function syncOpenRoomDialogMembers(room) {
     }
     for (const id of removed) {
       PENDING_CLONES.delete(id);
+      speedDraft.delete(id);
       const box = formField(fieldName('member', id));
       if (box) box.checked = false;
     }
@@ -7754,21 +7802,25 @@ async function removeAgentFromCurrentRoom(family, btn) {
       rebuildMembers();
     }
     S.rooms = S.rooms.map((r) => (r.id === updated.id ? updated : r));
-    for (const id of [...PENDING_CLONES]) if (baseOf(id) === family) PENDING_CLONES.delete(id);
-    for (const id of AGENT_IDS) {
-      if (baseOf(id) !== family) continue;
-      const box = formField(fieldName('member', id));
-      if (box) box.checked = false;
+    if ($('#dlg-room').open && S.editing === updated.id) {
+      // 移除响应可能先于成员推送。和勾选状态一起清掉本组的速度草稿，包括还没保存的多开成员。
+      for (const id of speedDraft.keys()) if (baseOf(id) === family) speedDraft.delete(id);
+      for (const id of [...PENDING_CLONES]) if (baseOf(id) === family) PENDING_CLONES.delete(id);
+      for (const id of AGENT_IDS) {
+        if (baseOf(id) !== family) continue;
+        const box = formField(fieldName('member', id));
+        if (box) box.checked = false;
+      }
+      S.editingServerMembers = new Set(localMembersOf(updated));
+      const solo = !updated.joint && localMembersOf(updated).length === 1;
+      $('#dlg-title').textContent = updated.joint ? tr('联合群设置') : solo ? tr('聊天设置') : tr('群设置');
+      const del = $('#btn-delete');
+      if (del && !del.dataset.armed) del.textContent = solo ? tr('删除聊天') : tr('删除群聊');
+      updateMemberStates();
+      syncMemberFields();
+      syncSavedRoomSnapshot(removed);
+      renderRoomRemove(updated);
     }
-    S.editingServerMembers = new Set(localMembersOf(updated));
-    const solo = !updated.joint && localMembersOf(updated).length === 1;
-    $('#dlg-title').textContent = updated.joint ? tr('联合群设置') : solo ? tr('聊天设置') : tr('群设置');
-    const del = $('#btn-delete');
-    if (del && !del.dataset.armed) del.textContent = solo ? tr('删除聊天') : tr('删除群聊');
-    updateMemberStates();
-    syncMemberFields();
-    syncSavedRoomSnapshot(removed);
-    renderRoomRemove(updated);
     if (!(await syncCurrentConvAfterRoomChange(updated.id))) {
       renderConvs();
       renderShell();
@@ -8000,12 +8052,22 @@ function bind() {
   $('#room-form').addEventListener('change', (e) => {
     if (/^member/.test(e.target.name)) syncMemberFields();
     if (e.target.dataset.pair) refreshEffortField(e.target.dataset.pair);
-    if (e.target.dataset.pair === 'gpt') refreshSpeedField();
-    if (e.target.name === 'fastGpt' && e.target.value === '1') {
-      confirmFast(fastSpeed('gpt', formField('modelGpt').value)).then((yes) => {
-        if (!yes) e.target.value = '';
-        fitSelects();
-      });
+    if (e.target.dataset.pair && baseOf(e.target.dataset.pair) === 'gpt') refreshSpeedField();
+    const agent = e.target.dataset.speed;
+    if (agent) {
+      const draft = speedDraft;
+      const enable = e.target.value === '1';
+      if (!enable) draft.set(agent, false);
+      else {
+        // 确认前保持标准，避免弹窗期间重绘或提交时把未确认的快速档保存下来。
+        e.target.value = '';
+        const speed = fastSpeed(agent, formField(fieldName('model', agent)).value);
+        if (speed !== null) confirmFast(agent, speed).then((yes) => {
+          if (!yes || draft !== speedDraft || !$('#dlg-room').open || !formField(fieldName('fast', agent))) return;
+          draft.set(agent, true);
+          refreshSpeedField();
+        });
+      }
     }
     if (e.target.tagName === 'SELECT') fitSelects();
   });

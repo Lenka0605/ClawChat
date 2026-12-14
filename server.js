@@ -56,6 +56,11 @@ const engineUpdateTasks = createEngineUpdateTasks({
 });
 // 同一个入口覆盖普通群、私聊分身以及联合群加入方，不遗漏本机正在使用的程序。
 function managedRunAgent(id, opts) {
+  // 私聊可能单独换了模型却仍跟随群速度。只给本轮实际支持快速的成员传快速档。
+  const room = opts.room;
+  if (room?.fast?.[id] && !fastFor(id, room.models?.[id])) {
+    opts = { ...opts, room: { ...room, fast: { ...room.fast, [id]: false } } };
+  }
   return engineUpdateTasks.guardRun(AGENTS[id]?.engine, () => runAgent(id, opts));
 }
 const store = new Store();
@@ -195,7 +200,7 @@ function effortsFor(agent, modelId) {
 
 // 这个模型有没有快速模式（目前只有 GPT 有）：返回模型目录里的说明，比如「2x speed, increased usage」
 function fastFor(agent, modelId) {
-  if (agent !== 'gpt') return '';
+  if (engineOf(agent) !== 'codex' || AGENTS[agent]?.remote) return '';
   const e = engines.codex || {};
   return e.models?.find((m) => m.id === (modelId || e.defaultModel))?.fast || '';
 }
@@ -351,13 +356,17 @@ function normalizeRoom(body, creating, room = null) {
     }
     out.efforts = efforts;
   }
-  if (body.fast !== undefined || out.models) {
-    const fast = { ...ROOM_DEFAULTS.fast, ...room?.fast };
-    for (const a of Object.keys(ROOM_DEFAULTS.fast)) {
-      if (body.fast?.[a] !== undefined) fast[a] = !!body.fast[a];
-      if (fast[a] && !fastFor(a, (out.models || room?.models || {})[a])) {
-        // 换了个没有快速模式的模型：退回标准速度
-        if (body.fast?.[a]) throw httpError(400, tr('{name} 现在的模型没有快速模式', { name: AGENTS[a].name }));
+  if (body.fast !== undefined || out.models || out.members) {
+    // 每位 ChatGPT 独立保存。只改一位时保留其他人的设置，新加入的成员默认标准。
+    const fast = { ...ROOM_DEFAULTS.fast };
+    for (const a of out.members || room.members) {
+      if (engineOf(a) !== 'codex' || AGENTS[a].remote || room?.joint) continue;
+      const requested = body.fast?.[a];
+      const model = (out.models || room?.models || {})[a];
+      const changed = (model || '') !== (room?.models?.[a] || '');
+      fast[a] = requested === undefined ? !!room?.fast?.[a] : requested === true;
+      if (fast[a] && (requested === true || changed) && !fastFor(a, model)) {
+        if (requested === true) throw httpError(400, tr('{name} 现在的模型没有快速模式', { name: AGENTS[a].name }));
         fast[a] = false;
       }
     }
@@ -414,12 +423,14 @@ function normalizeRoom(body, creating, room = null) {
         if (v.effort !== undefined) throw httpError(400, tr('{name} 现在的模型不支持「{effort}」', { name: AGENTS[a].name, effort: effortLabel(cur.effort) }));
         cur.effort = ''; // 换了模型、新模型不支持原来的强度：退回默认
       }
-      if (v.fast !== undefined) cur.fast = !!v.fast;
+      if (room?.joint) delete cur.fast; // 联合群统一标准速度，私聊也不能覆盖
+      else if (v.fast !== undefined) cur.fast = v.fast === true;
       if (cur.fast && !fastFor(a, model)) {
         if (v.fast) throw httpError(400, tr('{name} 现在的模型没有快速模式', { name: AGENTS[a].name }));
         cur.fast = false;
       }
-      next[a] = cur;
+      if (Object.keys(cur).length) next[a] = cur;
+      else delete next[a];
     }
     out.dmSettings = next;
   }
@@ -1323,7 +1334,7 @@ async function api(req, res, url, access = 'local') {
         }),
       );
       const fastSwitched = patch.fast
-        ? Object.keys(ROOM_DEFAULTS.fast).filter((a) => (patch.members || room.members).includes(a) && !!patch.fast[a] !== !!room.fast?.[a])
+        ? (patch.members || room.members).filter((a) => !!patch.fast[a] !== !!room.fast?.[a])
         : [];
       store.updateRoom(room.id, patch);
       pruneExtraMembers(before);
