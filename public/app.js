@@ -932,7 +932,7 @@ function autoSwitchFormState() {
 }
 
 // ---------------- GPT 快速模式 ----------------
-// Codex 的 Fast：官方文档（developers.openai.com/codex/speed）写的是按标准速度的 2.5 倍消耗订阅额度，另买的点数按 2 倍。
+// 模型目录里的倍数只表示生成速度。额度消耗取决于模型和套餐，见 https://learn.chatgpt.com/docs/pricing#speed-multipliers
 // 返回这个模型快多少倍（模型目录里写着「2x speed」这样的说明，没写倍数就是空字符串）；不支持快速模式返回 null
 const BOLT_SVG = '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M13.2 2.5 5.4 13.1c-.3.4 0 .9.5.9h5l-1.1 7.2c-.1.6.6.9 1 .4l7.8-10.6c.3-.4 0-.9-.5-.9h-5l1.1-7.2c.1-.6-.6-.9-1-.4z"/></svg>';
 function fastSpeed(agent, modelId) {
@@ -947,8 +947,8 @@ function confirmFast(agent, speed, dm = false) {
   return askConfirm({
     title: dm ? tr('在私聊里为 {name} 打开快速模式？', { name }) : tr('为 {name} 打开快速模式？', { name }),
     text: speed
-      ? tr('快速模式下 ChatGPT 大约快 {speed} 倍，但会按标准速度的 2.5 倍消耗你 ChatGPT 订阅里的额度（另外买的点数按 2 倍算），额度会用得快很多。\n\n适合赶时间时临时打开，忙完记得切回「标准」。', { speed })
-      : tr('快速模式下 ChatGPT 会快一些，但会按标准速度的 2.5 倍消耗你 ChatGPT 订阅里的额度（另外买的点数按 2 倍算），额度会用得快很多。\n\n适合赶时间时临时打开，忙完记得切回「标准」。'),
+      ? tr('预计生成速度为标准模式的 {speed} 倍。\n\n快速模式可能消耗更多额度或点数，具体取决于模型和套餐。', { speed })
+      : tr('快速模式可以加快回复生成，但可能消耗更多额度或点数，具体取决于模型和套餐。'),
     ok: tr('打开快速模式'),
   });
 }
@@ -6008,7 +6008,7 @@ function openModelMenu(agent, chip) {
     const on = !!room.fast?.[agent];
     html += `<div class="menu-sep"></div><div class="menu-section">${tr('速度')}</div>`;
     html += menuItemHtml('data-pick-fast="0"', tr('标准'), tr('正常消耗额度'), !on);
-    html += menuItemHtml('data-pick-fast="1"', `<span class="menu-fast">${BOLT_SVG}${tr('快速')}</span>`, speed ? tr('约 {speed} 倍速 · 额度按 2.5 倍消耗', { speed }) : tr('额度按 2.5 倍消耗'), on);
+    html += menuItemHtml('data-pick-fast="1"', `<span class="menu-fast">${BOLT_SVG}${tr('快速')}</span>`, speed ? tr('生成速度约 {speed}× · 可能消耗更多额度', { speed }) : tr('可能消耗更多额度'), on);
   }
   const menu = $('#model-menu');
   menu.innerHTML = html;
@@ -7060,7 +7060,7 @@ function refreshSpeedField() {
     .join('');
   $('#speed-fields').hidden = !list.childElementCount;
   if (!list.childElementCount) return;
-  $('#speed-hint').textContent = tr('快速模式下 ChatGPT 会快一些，但会按标准速度的 2.5 倍消耗你 ChatGPT 订阅里的额度（OpenAI 官方数据），所以默认用标准速度。聊天窗口顶部 ChatGPT 的按钮里也能随时切换。');
+  $('#speed-hint').textContent = tr('快速模式可能消耗更多额度或点数，具体取决于模型和套餐。你可以随时在聊天顶部的成员菜单中切回标准速度。');
   fitSelects();
 }
 

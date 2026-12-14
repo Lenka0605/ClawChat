@@ -217,7 +217,7 @@ function agentTiers(agent, room) {
 function fastName(agent, on, modelId) {
   const speed = fastFor(agent, modelId).match(/([\d.]+)x speed/i)?.[1];
   if (!on) return tr('标准速度');
-  return speed ? tr('快速模式（约 {speed} 倍速，额度按 2.5 倍消耗）', { speed }) : tr('快速模式（额度按 2.5 倍消耗）');
+  return speed ? tr('快速模式（生成速度约为标准的 {speed} 倍，可能消耗更多额度）', { speed }) : tr('快速模式（可能消耗更多额度）');
 }
 
 function effortName(agent, id) {
