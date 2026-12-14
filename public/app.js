@@ -7000,7 +7000,6 @@ function fillModelOptions(room) {
     formField(fieldName('model', a)).outerHTML = modelSelectHtml(a, models[a], `name="${fieldName('model', a)}" data-pair="${a}"`);
     formField(fieldName('effort', a)).outerHTML = effortSelectHtml(a, models[a], efforts[a], `name="${fieldName('effort', a)}"`);
   }
-  formField('fastGpt').value = room?.fast?.gpt ? '1' : '';
   refreshSpeedField();
   fitSelects();
 }
@@ -7019,16 +7018,33 @@ function fillModelOptionsFor(room, agents) {
   fitSelects();
 }
 
-// 群设置里单独的「速度」分区：ChatGPT 在群里、当前模型支持快速模式才显示
+// 群设置里单独的「速度」分区：ChatGPT（含多开）每一位独立选速度，只有当前模型支持快速模式才显示这一行
 function refreshSpeedField() {
-  const speed = fastSpeed('gpt', formField('modelGpt').value);
-  // 联合群里 ChatGPT 一律标准速度，这一栏选了也不生效，不显示
-  $('#speed-fields').hidden = speed === null || !formField('memberGpt').checked || !!roomById(S.editing)?.joint;
-  if (speed === null) formField('fastGpt').value = '';
-  formField('fastGpt').options[1].textContent = speed ? tr('快速 · 约 {speed} 倍速', { speed }) : tr('快速 · 更快');
-  $('#speed-hint').textContent = speed
-    ? tr('快速模式下 ChatGPT 大约快 {speed} 倍，但会按标准速度的 2.5 倍消耗你 ChatGPT 订阅里的额度（OpenAI 官方数据），所以默认用标准速度。聊天窗口顶部 ChatGPT 的按钮里也能随时切换。', { speed })
-    : tr('快速模式下 ChatGPT 会快一些，但会按标准速度的 2.5 倍消耗你 ChatGPT 订阅里的额度（OpenAI 官方数据），所以默认用标准速度。聊天窗口顶部 ChatGPT 的按钮里也能随时切换。');
+  const room = roomById(S.editing);
+  const members = AGENT_IDS.filter((a) => formField(fieldName('member', a))?.checked);
+  const gpts = members.filter((a) => baseOf(a) === 'gpt');
+  // 联合群里 ChatGPT 一律标准速度，选了也不生效，不显示
+  const show = !room?.joint && gpts.length > 0;
+  $('#speed-fields').hidden = !show;
+  if (!show) return;
+  const list = $('#speed-list');
+  list.innerHTML = gpts
+    .map((a) => {
+      const speed = fastSpeed(a, formField(fieldName('model', a))?.value);
+      if (speed === null) return ''; // 当前模型不支持快速：这一位不显示
+      const on = !!room?.fast?.[a];
+      const name = fieldName('fast', a);
+      const label = speed ? tr('快速 · 约 {speed} 倍速', { speed }) : tr('快速 · 更快');
+      return `<div class="form-row"><span class="with-icon">${avatarHtml(a)}<span>${esc(agentName(a))}</span></span>
+        <select name="${esc(name)}"><option value="">${tr('标准')}</option><option value="1"${on ? ' selected' : ''}>${esc(label)}</option></select></div>`;
+    })
+    .join('');
+  if (!list.innerHTML.trim()) {
+    $('#speed-fields').hidden = true;
+    return;
+  }
+  $('#speed-hint').textContent = tr('快速模式下 ChatGPT 会快一些，但会按标准速度的 2.5 倍消耗你 ChatGPT 订阅里的额度（OpenAI 官方数据），所以默认用标准速度。聊天窗口顶部 ChatGPT 的按钮里也能随时切换。');
+  fitSelects();
 }
 
 // 设置弹窗里换了模型：思考强度的选项跟着换（新模型不支持原来的强度就退回默认）
@@ -7347,7 +7363,9 @@ async function submitDialog(e) {
     maxAutoTurns: Number(formField('maxAutoTurns').value),
     models: Object.fromEntries(AGENT_IDS.map((a) => [a, formField(fieldName('model', a)).value])),
     efforts: Object.fromEntries(AGENT_IDS.map((a) => [a, formField(fieldName('effort', a)).value])),
-    fast: { gpt: !$('#speed-fields').hidden && formField('fastGpt').value === '1' },
+    fast: Object.fromEntries(
+      AGENT_IDS.filter((a) => baseOf(a) === 'gpt' && formField(fieldName('member', a))?.checked).map((a) => [a, formField(fieldName('fast', a))?.value === '1']),
+    ),
   };
   body.folder = $('#set-folder').value || null; // 传 null 就是移出收纳组
   if (S.editing && roomById(S.editing)?.joint) {
@@ -7429,7 +7447,7 @@ function syncSavedRoomSnapshot(removedIds = [], addedIds = []) {
   if (!Array.isArray(savedEntries)) return;
   const active = new Set(AGENT_IDS);
   const agentFromField = (name) => {
-    const m = /^(?:member|model|effort)([A-Z][a-z0-9]*)$/.exec(String(name || ''));
+    const m = /^(?:member|model|effort|fast)([A-Z][a-z0-9]*)$/.exec(String(name || ''));
     return m ? m[1][0].toLowerCase() + m[1].slice(1) : null;
   };
   // 当前快照只用来取新增成员（尤其多开号）的模型/思考当前值
@@ -7446,6 +7464,7 @@ function syncSavedRoomSnapshot(removedIds = [], addedIds = []) {
   const memberValues = new Map(); // agent -> 'on'
   const modelValues = new Map(); // agent -> 模型
   const effortValues = new Map(); // agent -> 思考
+  const fastValues = new Map(); // agent -> 速度（'1' 或 ''）
   const others = []; // 非成员字段，保持旧顺序
   let modelEffortAnchor = -1; // 模型/思考字段应插回 others 的位置（第一个 model/effort 之前）
   let autoSwitch = null;
@@ -7470,10 +7489,16 @@ function syncSavedRoomSnapshot(removedIds = [], addedIds = []) {
       else effortValues.set(owner, v);
       continue;
     }
+    if (/^fast[A-Z]/.test(k)) {
+      const owner = agentFromField(k);
+      if (!owner || !active.has(owner) || removed.has(owner)) continue; // 已回收/移除成员的速度档一起去掉
+      fastValues.set(owner, v);
+      continue;
+    }
     others.push([k, v]);
   }
 
-  // 外部新增成员补上勾选，模型/思考用当前表单里的值
+  // 外部新增成员补上勾选，模型/思考/速度用当前表单里的值
   for (const id of added) {
     if (!active.has(id)) continue;
     memberValues.set(id, 'on');
@@ -7481,20 +7506,25 @@ function syncSavedRoomSnapshot(removedIds = [], addedIds = []) {
     if (curMap.has(mn)) modelValues.set(id, curMap.get(mn));
     const en = fieldName('effort', id);
     if (curMap.has(en)) effortValues.set(id, curMap.get(en));
+    const fn = fieldName('fast', id);
+    if (curMap.has(fn)) fastValues.set(id, curMap.get(fn));
   }
 
   // 成员勾选按 AGENT_IDS 顺序（和 FormData 里 member 字段的顺序一致）
   const memberEntries = [];
   for (const id of AGENT_IDS) if (memberValues.has(id)) memberEntries.push([fieldName('member', id), memberValues.get(id)]);
 
-  // 模型/思考按 AGENT_IDS 顺序交错（modelX, effortX, modelY, effortY…）
+  // 模型/思考按 AGENT_IDS 顺序交错（modelX, effortX, modelY, effortY…），速度档紧跟在后面
   const modelEffortEntries = [];
+  const fastEntries = [];
   for (const id of AGENT_IDS) {
     if (modelValues.has(id)) modelEffortEntries.push([fieldName('model', id), modelValues.get(id)]);
     if (effortValues.has(id)) modelEffortEntries.push([fieldName('effort', id), effortValues.get(id)]);
+    if (fastValues.has(id)) fastEntries.push([fieldName('fast', id), fastValues.get(id)]);
   }
-  if (modelEffortAnchor >= 0) others.splice(modelEffortAnchor, 0, ...modelEffortEntries);
-  else if (modelEffortEntries.length) others.push(...modelEffortEntries);
+  const combinedModelFields = [...modelEffortEntries, ...fastEntries];
+  if (modelEffortAnchor >= 0) others.splice(modelEffortAnchor, 0, ...combinedModelFields);
+  else if (combinedModelFields.length) others.push(...combinedModelFields);
 
   const next = [...memberEntries, ...others];
 
@@ -8000,9 +8030,11 @@ function bind() {
   $('#room-form').addEventListener('change', (e) => {
     if (/^member/.test(e.target.name)) syncMemberFields();
     if (e.target.dataset.pair) refreshEffortField(e.target.dataset.pair);
-    if (e.target.dataset.pair === 'gpt') refreshSpeedField();
-    if (e.target.name === 'fastGpt' && e.target.value === '1') {
-      confirmFast(fastSpeed('gpt', formField('modelGpt').value)).then((yes) => {
+    if (e.target.dataset.pair && baseOf(e.target.dataset.pair) === 'gpt') refreshSpeedField();
+    const fastMatch = /^fast([A-Z][a-z0-9]*)$/.exec(e.target.name || '');
+    if (fastMatch && e.target.value === '1') {
+      const agent = fastMatch[1][0].toLowerCase() + fastMatch[1].slice(1);
+      confirmFast(fastSpeed(agent, formField(fieldName('model', agent)).value)).then((yes) => {
         if (!yes) e.target.value = '';
         fitSelects();
       });
