@@ -7,6 +7,16 @@ if ((& $node -p "Number(process.versions.node.split('.')[0]) >= 22") -ne 'true')
 Copy-Item -LiteralPath $node -Destination "$runtime/node.exe" -Force
 Copy-Item -LiteralPath (Join-Path (Split-Path $node) 'LICENSE') -Destination "$runtime/node-LICENSE.txt" -Force
 
+# 构建时取一次官方头像。校验后编进窗口，用户断网时也能用，不写入用户的图标目录。
+$avatar = Join-Path ([IO.Path]::GetTempPath()) ("clawchat-gpt-" + [guid]::NewGuid() + ".png")
+try {
+    Invoke-WebRequest 'https://avatars.githubusercontent.com/u/14957082?s=256' -OutFile $avatar -TimeoutSec 25 -MaximumRetryCount 2
+    if ((Get-FileHash $avatar -Algorithm SHA256).Hash -ne 'a4c36896a019505b19414a21f1c2faa1cbfad20af7df81ad09769040d395a9a5') { throw 'ChatGPT 头像校验失败，请核对官方图标是否更换' }
+    [IO.File]::WriteAllText((Join-Path $PWD 'gpt-avatar.b64'), [Convert]::ToBase64String([IO.File]::ReadAllBytes($avatar)), [Text.Encoding]::ASCII)
+} finally {
+    Remove-Item -LiteralPath $avatar -ErrorAction SilentlyContinue
+}
+
 # 保留发行包里的许可文件。来源 https://github.com/git-for-windows/git/releases/tag/v2.56.1.windows.2
 $zip = Join-Path ([IO.Path]::GetTempPath()) ("clawchat-mingit-" + [guid]::NewGuid() + ".zip")
 try {

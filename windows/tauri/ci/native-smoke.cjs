@@ -23,9 +23,29 @@ let page;
   const target = await until(async () => (await cdp.targets()).find(homeTarget));
   console.log('已连接原生窗口页面：', JSON.stringify(target));
   page = await cdp.connect(target);
-  await until(()=>page.evaluate(()=>!!document.querySelector('#input')));
+  await until(()=>page.evaluate(()=>document.readyState === 'complete' && !!document.querySelector('#input')));
   assert.equal(await page.evaluate(()=>typeof window.webkit?.messageHandlers?.clawchat?.postMessage),'function');
   const report = { nativeWindowLoaded: true, fixture: 'GitHub Windows runner, no AI message sent' };
+  // 即使构建机已联网取回头像，也要单独验证离线回退能解码。
+  report.offlineAvatar = await page.evaluate(async () => {
+    const root = document.documentElement;
+    const hadIcon = root.classList.contains('icon-gpt');
+    const avatar = document.querySelector('.av-gpt');
+    let background;
+    try {
+      root.classList.remove('icon-gpt');
+      background = getComputedStyle(avatar).backgroundImage;
+    } finally {
+      root.classList.toggle('icon-gpt', hadIcon);
+    }
+    const data = background.match(/data:image\/png;base64,[A-Za-z0-9+/=]+/);
+    if (!data) return false;
+    const img = new Image();
+    img.src = data[0];
+    await img.decode();
+    return img.naturalWidth === 200 && img.naturalHeight === 200;
+  });
+  assert.equal(report.offlineAvatar, true);
   const path = require('node:path');
   const app = await (await fetch(base+'/api/app')).json();
   const health = await (await fetch(base+'/api/health')).json();
