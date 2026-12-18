@@ -4,15 +4,18 @@ $base = Join-Path $env:RUNNER_TEMP 'clawchat-tauri-smoke'
 $install = Join-Path $base 'app'
 $data = Join-Path $base 'data'
 New-Item -ItemType Directory -Force -Path $base, $data, 'ci-evidence' | Out-Null
-$installer = Get-ChildItem 'src-tauri/target/release/bundle/nsis/*.exe' | Select-Object -First 1
-if (-not $installer) { throw '找不到安装包' }
+$version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+$installer = Get-Item -LiteralPath "src-tauri/target/release/bundle/nsis/ClawChat_${version}_x64-setup.exe" -ErrorAction Stop
 $setup = Start-Process -FilePath $installer.FullName -ArgumentList @('/S', "/D=$install") -PassThru -Wait
 if ($setup.ExitCode -ne 0) { throw "安装失败：$($setup.ExitCode)" }
 $exe = Get-ChildItem $install -Filter 'clawchat.exe' -Recurse | Select-Object -First 1
 if (-not $exe) { throw '安装后找不到程序' }
 $env:CLAWCHAT_HOME = $data
-$env:CLAWCHAT_TAURI_ROOT = $env:GITHUB_WORKSPACE
-$env:CLAWCHAT_TAURI_NODE = (Get-Command node).Source
+# 不指定源码和 Node，验证用户实际拿到的安装包。
+Remove-Item Env:CLAWCHAT_TAURI_ROOT, Env:CLAWCHAT_TAURI_NODE -ErrorAction SilentlyContinue
+foreach ($file in @('node.exe', 'git/cmd/git.exe', 'program.bundle', 'program.commit')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $exe.Directory.FullName "runtime/$file"))) { throw "安装包缺少 $file" }
+}
 # 只在本 CI 子进程开启调试端口，用真实 WebView2 核对 IPC、通知和加载。
 # GitHub Windows runner 以管理员提权运行，WebView2 会忽略环境变量和 HKCU 策略，
 # 因此同时写入临时 HKLM 策略并在 finally 中清理，不在正式安装包里留任何调试开关。
@@ -22,7 +25,11 @@ New-Item -Path $wv2Policy -Force | Out-Null
 New-ItemProperty -Path $wv2Policy -Name $exe.Name -Value '--remote-debugging-port=9944' -PropertyType String -Force | Out-Null
 $app = $null
 try {
-    $app = Start-Process -FilePath $exe.FullName -PassThru
+    $oldPath = $env:Path
+    try {
+        $env:Path = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
+        $app = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.Directory.FullName -PassThru
+    } finally { $env:Path = $oldPath }
     $env:TAURI_SMOKE_PID = "$($app.Id)"
     $env:TAURI_SMOKE_EXE = $exe.FullName
     node ci/native-smoke.cjs

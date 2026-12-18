@@ -1,6 +1,6 @@
 [package]
 name = "clawchat"
-version = "1.0.0"
+version = "1.1.0"
 description = "ClawChat Windows 原生桌面客户端"
 authors = ["ClawChat"]
 edition = "2021"

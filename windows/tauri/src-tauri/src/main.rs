@@ -122,12 +122,13 @@ async fn choose_root(
     let p = p.into_path().map_err(|e| e.to_string())?;
     let pkg: Value = serde_json::from_slice(
         &fs::read(p.join("package.json"))
-            .map_err(|_| "这个文件夹里没有 package.json / Missing package.json")?,
+            .map_err(|_| "请选择包含 server.js 和 package.json 的主程序目录 / Select a folder containing server.js and package.json")?,
     )
     .map_err(|e| e.to_string())?;
     if pkg["name"] != "clawchat"
         || !p.join("server.js").is_file()
         || !p.join("windows/restart.js").is_file()
+        || !p.join("lib/processes.js").is_file()
     {
         return Err(
             "请选择安装好的 ClawChat 程序文件夹 / Select an installed ClawChat folder".into(),
@@ -203,9 +204,16 @@ fn node_path(root: &std::path::Path, configured: Option<PathBuf>) -> PathBuf {
 fn connect_backend(app: tauri::AppHandle, window: WebviewWindow) -> Result<(), String> {
     local_page(&window)?;
     let s = settings(&app);
-    let root = s
-        .root
-        .ok_or("请先选择 ClawChat 程序文件夹 / Select the ClawChat folder first")?;
+    // 旧版手动选过的程序继续使用。没有选择或原目录已移走时，自动准备独立副本。
+    let previous = s.root.filter(|p| p.join("server.js").is_file()
+        && p.join("package.json").is_file()
+        && p.join("windows/restart.js").is_file()
+        && p.join("lib/processes.js").is_file());
+    let managed = previous.is_none();
+    let root = match previous {
+        Some(p) => p,
+        None => app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("program"),
+    };
     let host = app.state::<Host>();
     let mut slot = host.controller.lock().map_err(|e| e.to_string())?;
     if let Some(c) = slot.as_mut() {
@@ -236,7 +244,12 @@ fn connect_backend(app: tauri::AppHandle, window: WebviewWindow) -> Result<(), S
     // 只简化可安全转换的普通路径，保留长路径、设备路径和网络共享的原有语义。
     let runtime = dunce::simplified(&runtime);
     let root_arg = dunce::simplified(&root);
-    let node = node_path(&root, s.node);
+    let bundled_node = runtime.with_file_name("node.exe");
+    let node = match s.node.filter(|p| p.is_file()) {
+        Some(p) => p,
+        None if bundled_node.is_file() => bundled_node,
+        None => node_path(&root, None),
+    };
     let node_arg = dunce::simplified(&node);
     let _ = writeln!(
         log,
@@ -244,9 +257,11 @@ fn connect_backend(app: tauri::AppHandle, window: WebviewWindow) -> Result<(), S
         node_arg, runtime, root_arg
     );
     let mut command = Command::new(node_arg);
+    command.arg(runtime).arg(root_arg);
+    if managed {
+        command.arg("--bundled");
+    }
     command
-        .arg(runtime)
-        .arg(root_arg)
         .env("CLAWCHAT_PORT", "7317")
         .env_remove("CLAWCHAT_APP")
         .stdin(Stdio::piped())
@@ -268,11 +283,15 @@ fn connect_backend(app: tauri::AppHandle, window: WebviewWindow) -> Result<(), S
     *slot = Some(Controller { child, input });
     drop(slot);
     std::thread::spawn(move || {
+        let mut reported = false;
         for line in BufReader::new(output).lines() {
             let Ok(line) = line else { break };
             let Ok(event) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
+            if matches!(event["type"].as_str(), Some("ready" | "error" | "quitting")) {
+                reported = true;
+            }
             match event["type"].as_str() {
                 Some("ready") => {
                     if let Some(w) = app.get_webview_window("main") {
@@ -282,6 +301,10 @@ fn connect_backend(app: tauri::AppHandle, window: WebviewWindow) -> Result<(), S
                 Some("quitting") => begin_exit(app.clone()),
                 _ => status(&app, event),
             }
+        }
+        // 例如旧版指定的 Node 无法加载入口脚本时，仍要允许用户重试或更换程序。
+        if !reported && !app.state::<Host>().exiting.load(Ordering::SeqCst) {
+            status(&app, json!({"type":"error","message":"启动中断，请重试或查看 tauri-shell.log / Startup interrupted. Retry or check tauri-shell.log"}));
         }
     });
     Ok(())

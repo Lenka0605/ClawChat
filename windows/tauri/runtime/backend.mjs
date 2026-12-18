@@ -1,23 +1,20 @@
-// Windows 客户端的后台管家：只启动用户选定的 ClawChat，复用原有更新回退和进程树清理。
+// Windows 客户端的后台管家：启动内置程序或用户指定的旧安装，复用原有更新回退和进程树清理。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import readline from 'node:readline';
 import { spawn } from 'node:child_process';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import { prepareProgram, validateRoot } from './program.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export function samePath(a, b, platform = process.platform) {
   const normalize = (p) => { const s = path.resolve(p); return platform === 'win32' ? s.toLowerCase() : s; };
   return normalize(a) === normalize(b);
 }
-export function validateRoot(root) {
-  root = fs.realpathSync(root);
-  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  if (pkg.name !== 'clawchat' || !fs.statSync(path.join(root, 'server.js')).isFile()) throw Error('请选择已经安装好的 ClawChat 文件夹 / Select your installed ClawChat folder');
-  return root;
-}
+export { validateRoot };
 export async function createBackend({ root, dataDir = process.env.CLAWCHAT_HOME || path.join(os.homedir(), '.clawchat'), port = 7317, emit = () => {}, restart, guardFactory, timeout = 90000 }) {
   root = validateRoot(root);
   dataDir = path.resolve(dataDir);
@@ -141,7 +138,13 @@ export async function createBackend({ root, dataDir = process.env.CLAWCHAT_HOME 
 
 // Rust 只通过标准输入发固定 quit 命令，不接受网页传来的可执行文件、参数或任意路径。
 async function main() {
-  const root = process.argv[2];
+  const runtime = path.dirname(fileURLToPath(import.meta.url));
+  const managed = process.argv[3] === '--bundled';
+  const root = managed ? prepareProgram({ runtime, root: process.argv[2] }) : process.argv[2];
+  if (process.platform === 'win32') {
+    const gitBin = path.join(runtime, 'git', 'cmd');
+    process.env.PATH = [path.dirname(process.execPath), gitBin, process.env.PATH].filter(Boolean).join(path.delimiter);
+  }
   if (!root || Number(process.versions.node.split('.')[0]) < 22) throw Error('需要已安装的 ClawChat 和 Node.js 22+ / ClawChat and Node.js 22+ are required');
   const emit = (event) => process.stdout.write(JSON.stringify(event) + '\n');
   let backend, eof = false;

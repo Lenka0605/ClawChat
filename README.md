@@ -8,6 +8,12 @@
 
 ## 在 Windows 上安装（给同事看的）
 
+**Windows 10 / 11 x64**：到 [Windows 完整安装包](https://github.com/Lenka0605/ClawChat/releases/tag/win-v1.1.0) 下载 `ClawChat_1.1.0_x64-setup.exe`，双击安装，完成后打开 ClawChat 就能进入聊天。主程序、Node.js 和 Git 都已内置，无需另下源码、跑脚本或选择文件夹。缺少 WebView2 时安装过程需要联网。安装包未做商业代码签名，可核对发布页的 SHA256SUMS.txt。
+
+首次使用某位 AI 时，按应用提示安装对应工具并登录或填写自己的 API Key。原有聊天记录、记忆与配置仍在用户目录的 `.clawchat` 中。旧版已选择的有效程序目录会继续使用，请先保留。日常升级在「设置 → 软件更新」里完成。
+
+### 另一种安装方式（源码版，使用 Edge 窗口）
+
 1. 在 GitHub 页面点绿色的 **Code → Download ZIP**，下载后解压。
 2. 把解压出来的 `ClawChat` 文件夹放到一个**以后不会挪动**的地方，比如 `D:\ClawChat`。
 3. 双击文件夹里的 **`Install-Windows.cmd`**。如果弹出「Windows 已保护你的电脑」，点「更多信息 → 仍要运行」。
@@ -27,7 +33,7 @@
 
 Windows 上和 Mac 的几处不同：
 
-- 默认窗口是用 Edge 的「应用模式」打开的（没有地址栏，看起来就是一个独立软件），Edge 是 Windows 10 自带的。想要原生窗口、系统托盘和原生通知，可以在用上面的 `Install-Windows.cmd` 装好之后，直接在「设置 → 软件更新」里点「安装原生窗口」一键下载安装（也可从 Releases 手动下载 `.exe`，详见 `windows/tauri/README.md`）。之前装过测试「小样」的，先卸掉小样再装正式版，第一次打开重新选一下 ClawChat 文件夹，聊天记录和 AI 记忆都不会丢。
+- 源码版用 Edge 的「应用模式」打开窗口。要用原生窗口、托盘和系统通知，可在「设置 → 软件更新」里点「安装原生窗口」，或下载上面的完整安装包。详见 [Windows 客户端说明](windows/tauri/README.md)。
 - Claude Code 在原生 Windows 上没有沙盒（官方文档写明不支持）。「项目内放手干」时 Claude、DeepSeek、GLM 能改项目文件夹里的文件、跑命令，但命令能不能只动项目文件夹，要靠它们自觉（已经在提示词里交代过）。ChatGPT（Codex）有自己的 Windows 沙盒，ClawChat 会选不需要管理员权限的那种。
 - HEIC 这类图片格式 Windows 转换不了，要先另存成 JPG / PNG；太大的图会先在本地缩小再发。
 

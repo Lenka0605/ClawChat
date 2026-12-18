@@ -1,2 +1,7 @@
 node_modules/
 ci-evidence/
+runtime/git/
+runtime/node.exe
+runtime/node-LICENSE.txt
+runtime/program.bundle
+runtime/program.commit
