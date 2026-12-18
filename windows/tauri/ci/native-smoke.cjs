@@ -27,7 +27,7 @@ let page;
   assert.equal(await page.evaluate(()=>typeof window.webkit?.messageHandlers?.clawchat?.postMessage),'function');
   const report = { nativeWindowLoaded: true, fixture: 'GitHub Windows runner, no AI message sent' };
   // 即使构建机已联网取回头像，也要单独验证离线回退能解码。
-  report.offlineAvatar = await page.evaluate(async () => {
+  const fallback = await page.evaluate(async () => {
     const root = document.documentElement;
     const hadIcon = root.classList.contains('icon-gpt');
     const avatar = document.querySelector('.av-gpt');
@@ -39,13 +39,17 @@ let page;
       root.classList.toggle('icon-gpt', hadIcon);
     }
     const data = background.match(/data:image\/png;base64,[A-Za-z0-9+/=]+/);
-    if (!data) return false;
+    if (!data) {
+      const css = document.getElementById('clawchat-gpt-avatar')?.textContent;
+      return { cssLength: css?.length, background: background.slice(0, 90), classes: avatar.className };
+    }
     const img = new Image();
     img.src = data[0];
     await img.decode();
-    return img.naturalWidth === 200 && img.naturalHeight === 200;
+    return [img.naturalWidth, img.naturalHeight];
   });
-  assert.equal(report.offlineAvatar, true);
+  assert.deepEqual(fallback, [200, 200]);
+  report.offlineAvatar = true;
   const path = require('node:path');
   const app = await (await fetch(base+'/api/app')).json();
   const health = await (await fetch(base+'/api/health')).json();

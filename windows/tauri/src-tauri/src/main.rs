@@ -431,10 +431,7 @@ fn main() {
                 .min_inner_size(760.0, 520.0)
                 .disable_drag_drop_handler()
                 .enable_clipboard_access()
-                .initialization_script(
-                    include_str!("../../ui/bridge.js")
-                        .replace("__GPT_AVATAR_BASE64__", env!("CLAWCHAT_GPT_AVATAR")),
-                )
+                .initialization_script(include_str!(concat!(env!("OUT_DIR"), "/bridge.js")))
                 .on_new_window(move |url, _features| {
                     if ["https", "http", "mailto"].contains(&url.scheme()) {
                         let _ = links.opener().open_url(url.as_str(), None::<&str>);
