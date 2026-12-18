@@ -32,6 +32,12 @@ async function connect(target) {
     ws.send(JSON.stringify({ id, method, params }));
   });
   return {
+    async reloadWithoutAvatar() {
+      await send('Network.enable');
+      await send('Network.setCacheDisabled', { cacheDisabled: true });
+      await send('Network.setBlockedURLs', { urls: ['*/icons/gpt.png*'] });
+      await send('Page.reload', { ignoreCache: true });
+    },
     async evaluate(fn) {
       const result = await send('Runtime.evaluate', { expression: `(${fn.toString()})()`, awaitPromise: true, returnByValue: true });
       if (result.exceptionDetails) throw Error(JSON.stringify(result.exceptionDetails));

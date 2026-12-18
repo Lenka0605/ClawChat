@@ -26,22 +26,20 @@ let page;
   await until(()=>page.evaluate(()=>document.readyState === 'complete' && !!document.querySelector('#input')));
   assert.equal(await page.evaluate(()=>typeof window.webkit?.messageHandlers?.clawchat?.postMessage),'function');
   const report = { nativeWindowLoaded: true, fixture: 'GitHub Windows runner, no AI message sent' };
-  // 即使构建机已联网取回头像，也要单独验证离线回退能解码。
+  // 在 WebView2 阻断本机头像请求并重载，走真实的加载失败和离线回退流程。
+  await page.evaluate(() => { window.__beforeAvatarTest = true; });
+  await page.reloadWithoutAvatar();
+  await until(() => page.evaluate(() => !window.__beforeAvatarTest && document.readyState === 'complete'
+    && !!document.querySelector('#input') && !!document.querySelector('.av-gpt')));
   const fallback = await page.evaluate(async () => {
-    const root = document.documentElement;
-    const hadIcon = root.classList.contains('icon-gpt');
+    const blocked = await fetch('/icons/gpt.png').then(() => false, () => true);
+    const hasIcon = document.documentElement.classList.contains('icon-gpt');
     const avatar = document.querySelector('.av-gpt');
-    let background;
-    try {
-      root.classList.remove('icon-gpt');
-      background = getComputedStyle(avatar).backgroundImage;
-    } finally {
-      root.classList.toggle('icon-gpt', hadIcon);
-    }
+    const background = getComputedStyle(avatar).backgroundImage;
     const data = background.match(/data:image\/png;base64,[A-Za-z0-9+/=]+/);
-    if (!data) {
+    if (!blocked || hasIcon || !data) {
       const css = document.getElementById('clawchat-gpt-avatar')?.textContent;
-      return { cssLength: css?.length, background: background.slice(0, 90), classes: avatar.className };
+      return { blocked, hasIcon, cssLength: css?.length, background: background.slice(0, 90), classes: avatar.className };
     }
     const img = new Image();
     img.src = data[0];
