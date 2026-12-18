@@ -22,6 +22,7 @@
   "权限设置不对": "Invalid permission setting",
   "默认接话人设置不对": "Invalid “If no @” setting",
   "当前的 Codex": "This version of Codex",
+  "暂时无法核对 {name} 之前的型号 {model}，请等模型列表加载后再试，或在「模型」里选「默认」": "Can't check the previous model {model} for {name} yet. Try again once the model list loads, or select Default under Models.",
   "{owner}用不了 {model} 这个模型，请从列表里选一个": "{owner} can't use the model {model}. Choose one from the list.",
   "{name} 现在的模型不支持「{effort}」": "{name}'s current model doesn't support “{effort}”",
   "{name} 现在的模型没有快速模式": "{name}'s current model doesn't have Fast mode",

@@ -284,6 +284,14 @@ function pruneExtraMembers(before = null) {
   if (gone.length || (before !== null && before !== Object.keys(AGENTS).join())) hub.emit('event', { type: 'agents', agents: joint.agentsView() });
 }
 
+// 自定义型号先试用再保存。短暂记录试用结果，不能只凭页面传来的 custom 就认定试过。
+const checkedModels = new Map();
+function rememberModelCheck(agent, model) {
+  const key = JSON.stringify([agent, model]);
+  clearTimeout(checkedModels.get(key));
+  checkedModels.set(key, setTimeout(() => checkedModels.delete(key), 5 * 60 * 1000).unref());
+}
+
 function normalizeRoom(body, creating, room = null) {
   const out = {};
   if (body.members !== undefined || creating) {
@@ -330,22 +338,37 @@ function normalizeRoom(body, creating, room = null) {
     if (!['all', 'sequential', 'last', ...Object.keys(AGENTS)].includes(body.defaultTarget)) throw httpError(400, tr('默认接话人设置不对'));
     out.defaultTarget = body.defaultTarget;
   }
-  if (body.models !== undefined) {
-    out.models = {};
-    for (const a of Object.keys(AGENTS)) out.models[a] = String(body.models?.[a] || '').trim().slice(0, 80);
-    // 列表外的模型只能走「自定义模型」：界面上先试过能用，才会带着 custom 标记提交
+  // 旧页面会把未勾选成员的默认型号也传来。只处理本次群成员，保留暂时离群成员原有的设置。
+  const members = out.members || room.members;
+  if (body.models !== undefined || out.members) {
+    const models = { ...room?.models };
+    const customModels = { ...room?.customModels };
     const custom = Array.isArray(body.custom) ? body.custom : [];
-    const keep = (agent) => (room?.models?.[agent] || '') === out.models[agent]; // 原来就在用的不重新校验
     const owner = { claude: 'Claude', gpt: tr('当前的 Codex'), deepseek: 'DeepSeek', glm: 'GLM', gemini: 'Gemini', grok: 'Grok', cursor: 'Cursor', api: 'API' };
-    for (const a of Object.keys(AGENTS)) {
-      if (!custom.includes(a) && !keep(a) && !validModel(engineOf(a), out.models[a])) {
-        throw httpError(400, tr('{owner}用不了 {model} 这个模型，请从列表里选一个', { owner: owner[a], model: out.models[a] }));
+    for (const a of members) {
+      const prior = models[a] || '';
+      const model = body.models?.[a] === undefined ? prior : String(body.models[a] || '').trim().slice(0, 80);
+      // 原成员没换型号可以照常编辑。离群后再加入，即使只提交成员名单，也要重新检查旧型号。
+      if (model !== prior) delete customModels[a];
+      if (custom.includes(a) && checkedModels.has(JSON.stringify([a, model]))) customModels[a] = model;
+      const keep = room?.members.includes(a) && model === prior;
+      if (model && !keep && customModels[a] !== model) {
+        const engine = engineOf(a);
+        if (model === prior && !engines[engine]?.models?.length) {
+          throw httpError(400, tr('暂时无法核对 {name} 之前的型号 {model}，请等模型列表加载后再试，或在「模型」里选「默认」', { name: AGENTS[a].name, model }));
+        }
+        if (!validModel(engine, model)) throw httpError(400, tr('{owner}用不了 {model} 这个模型，请从列表里选一个', { owner: owner[a] || AGENTS[a].name, model }));
       }
+      models[a] = model;
+    }
+    if (body.models !== undefined) {
+      out.models = models;
+      if (room?.customModels || Object.keys(customModels).length) out.customModels = customModels;
     }
   }
   if (body.efforts !== undefined || out.models) {
     const efforts = { ...ROOM_DEFAULTS.efforts, ...room?.efforts };
-    for (const a of Object.keys(AGENTS)) {
+    for (const a of members) {
       if (body.efforts?.[a] !== undefined) efforts[a] = String(body.efforts[a] || '').trim();
       const allowed = effortsFor(a, (out.models || room?.models || {})[a]);
       if (efforts[a] && allowed.length && !allowed.includes(efforts[a])) {
@@ -359,7 +382,7 @@ function normalizeRoom(body, creating, room = null) {
   if (body.fast !== undefined || out.models || out.members) {
     // 每位 ChatGPT 独立保存。只改一位时保留其他人的设置，新加入的成员默认标准。
     const fast = { ...ROOM_DEFAULTS.fast };
-    for (const a of out.members || room.members) {
+    for (const a of members) {
       if (engineOf(a) !== 'codex' || AGENTS[a].remote || room?.joint) continue;
       const requested = body.fast?.[a];
       const model = (out.models || room?.models || {})[a];
@@ -1209,7 +1232,9 @@ async function api(req, res, url, access = 'local') {
     const { agent, id } = await readBody(req);
     const model = String(id || '').trim();
     if (!AGENTS[agent] || !/^[\w.:@/-]{1,80}$/.test(model)) return send(res, 400, { error: tr('模型名不对') });
-    return send(res, 200, await engineUpdateTasks.guardRun(AGENTS[agent].engine, () => ({ done: probeModel(agent, model) })).done);
+    const result = await engineUpdateTasks.guardRun(AGENTS[agent].engine, () => ({ done: probeModel(agent, model) })).done;
+    if (result.ok) rememberModelCheck(agent, model);
+    return send(res, 200, result);
   }
 
   // 收纳组：新建（可以顺便把几个群放进去）、改名、解散（里面的群回到最外层）

@@ -25,16 +25,22 @@ test('多开速度：群设置、私聊、模型切换和每轮实际速度各�
   await new Promise((resolve) => socket.close(resolve));
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'clawchat-member-speed-'));
   const log = path.join(home, 'rpc.jsonl');
+  const grokHome = path.join(home, 'grok-test');
+  fs.mkdirSync(grokHome);
+  fs.writeFileSync(path.join(grokHome, 'auth.json'), JSON.stringify({ 'https://auth.x.ai::fake': { key: 'fake-oauth', auth_mode: 'oidc' } }));
   fs.mkdirSync(path.join(home, 'codex'));
   fs.writeFileSync(path.join(home, 'codex/config.toml'), 'model = "gpt-6.3-astra"\nservice_tier = "priority"\n');
   // 旧版本一键移除后，磁盘上可能还留着已离群成员的快速设置。
   fs.writeFileSync(path.join(home, 'rooms.json'), JSON.stringify([{
     id: 'legacy', name: '旧群', members: ['claude'], cwd: home, fast: { gpt: true },
     dmSettings: { gpt: { fast: true, model: 'gpt-6.1-sol' } },
+  }, {
+    id: 'retired', name: '旧型号', members: ['claude', 'grok'], cwd: home,
+    models: { grok: 'grok-4.7-build-fast', api: 'old-api-model' }, efforts: { grok: 'high' },
   }]));
   const child = spawn('bash', ['scripts/run-fake.sh', String(port)], {
     cwd: new URL('../', import.meta.url), stdio: 'ignore',
-    env: { ...process.env, CLAWCHAT_FAKE_HOME: home, FAKE_CODEX_RPC_SCENARIO: 'speed', FAKE_CODEX_RPC_LOG: log, FAKE_CODEX_SECS: '0.05' },
+    env: { ...process.env, CLAWCHAT_FAKE_HOME: home, FAKE_CODEX_RPC_SCENARIO: 'speed', FAKE_CODEX_RPC_LOG: log, FAKE_CODEX_SECS: '0.05', FAKE_GROK_SECS: '0.05', GROK_HOME: grokHome },
   });
   t.after(async () => {
     if (child.exitCode === null && !child.signalCode) {
@@ -56,8 +62,60 @@ test('多开速度：群设置、私聊、模型切换和每轮实际速度各�
     const s = await api('GET', 'state').catch(() => null);
     return s?.engines?.codex?.version && s;
   });
-  for (const name of ['codex', 'claude']) assert.ok(state.engines[name].path.endsWith('/scripts/fake/' + name));
+  for (const name of ['codex', 'claude', 'grok']) assert.ok(state.engines[name].path.endsWith('/scripts/fake/' + name));
   assert.equal(state.engines.codex.models.length, 3);
+  await t.test('建群和编辑只校验勾选成员，忽略旧页面提交的隐藏模型和思考强度', async () => {
+    const members = ['claude', 'gpt'];
+    const stale = { models: { grok: 'grok-4.7-build-fast', cursor: '旧型号' }, efforts: { grok: '无效档位' } };
+    const { room } = await api('POST', 'rooms', { name: '未勾选', members, ...stale }, 201);
+    assert.equal(room.models.grok, '');
+    assert.equal(room.models.cursor, '');
+    assert.equal(room.efforts.grok, '');
+    const route = 'rooms/' + room.id;
+    const withGrok = [...members, 'grok'];
+    const bad = await api('PATCH', route, { members: withGrok, models: stale.models }, 400);
+    assert.match(bad.error, /grok-4\.7-build-fast/);
+    const valid = { members: withGrok, models: { grok: 'grok-4.6' } };
+    await api('PATCH', route, { ...valid, efforts: stale.efforts }, 400);
+    await api('PATCH', route, { ...valid, efforts: { grok: 'high' } });
+    const removed = (await api('PATCH', route, { members, ...stale })).room;
+    assert.equal(removed.models.grok, 'grok-4.6');
+    assert.equal(removed.efforts.grok, 'high');
+    const edited = (await api('PATCH', route, { models: { gpt: 'gpt-6.1-sol' }, efforts: stale.efforts })).room;
+    assert.equal(edited.models.gpt, 'gpt-6.1-sol');
+    assert.equal(edited.models.grok, 'grok-4.6');
+    assert.equal(edited.efforts.grok, 'high');
+  });
+  await t.test('重新加入时检查离群前的型号，保留可用强度和试用成功的自定义型号', async () => {
+    const patch = (body, status) => api('PATCH', 'rooms/retired', body, status);
+    const members = ['claude', 'grok'];
+    const retired = { grok: 'grok-4.7-build-fast' };
+    await patch({ name: '仍在群里', models: retired });
+    await patch({ members: ['claude'] });
+    await patch({ members, models: retired, efforts: { grok: '' } }, 400);
+    await patch({ members }, 400);
+    await patch({ members, models: retired, custom: ['grok'] }, 400);
+    const saved = (await api('GET', 'state')).rooms.find((r) => r.id === 'retired');
+    assert.deepEqual(saved.members, ['claude']);
+    assert.equal(saved.efforts.grok, 'high');
+    // 假实例没有配置 API，目录为空时也不能直接启用旧型号。显式选默认可以加入。
+    const noList = await patch({ members: ['claude', 'api'] }, 400);
+    assert.match(noList.error, /old-api-model/);
+    await patch({ members: ['claude', 'api'], models: { api: '' } });
+    const valid = (await patch({ members, models: { grok: 'grok-4.6' } })).room;
+    assert.equal(valid.efforts.grok, 'high');
+    const id = 'grok-custom';
+    const check = await api('POST', 'models/check', { agent: 'grok', id });
+    assert.ok(check.ok, check.error);
+    await patch({ models: { grok: id }, custom: ['grok'] });
+    await patch({ members: ['claude'] });
+    const back = (await patch({ members, models: { grok: id } })).room;
+    assert.equal(back.models.grok, id);
+    assert.equal(back.efforts.grok, 'high');
+    await patch({ models: { grok: 'grok-4.6' } });
+    await patch({ members: ['claude'] });
+    await patch({ members, models: { grok: id } }, 400);
+  });
   const legacy = (await api('PATCH', 'rooms/legacy', { members: ['claude', 'gpt'] })).room;
   assert.equal(legacy.fast.gpt, false);
   assert.deepEqual(legacy.dmSettings.gpt, { model: 'gpt-6.1-sol' });

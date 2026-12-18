@@ -654,6 +654,8 @@ function effortSelectHtml(agent, modelId, current, attrs = '') {
   const fallback = e.defaultEffort || e.models?.find((m) => m.id === (modelId || e.defaultModel))?.defaultEffort || '';
   const def = fallback ? tr('默认 · {label}', { label: EFFORT_LABEL[fallback] || fallback }) : tr('默认');
   const opts = [{ id: '', name: def, hint: tr('跟随自己的设置') }, ...list.map((id) => ({ id, name: EFFORT_LABEL[id] || id, hint: EFFORT_HINT[id] || '' }))];
+  // 自定义型号或目录尚未加载时，没有可选档位也要显示原值，避免保存时被默认项覆盖。
+  if (S.editing && current && !list.length) opts.push({ id: current, name: EFFORT_LABEL[current] || current, hint: EFFORT_HINT[current] || '' });
   return `<select ${attrs}>${opts
     .map((o) => `<option value="${esc(o.id)}"${o.id === (current || '') ? ' selected' : ''} title="${esc(o.hint)}">${esc(o.name)}</option>`)
     .join('')}</select>`;
@@ -7069,7 +7071,8 @@ function refreshEffortField(agent) {
   const name = fieldName('effort', agent);
   const model = formField(fieldName('model', agent)).value;
   const current = formField(name).value;
-  const keep = effortsFor(agent, model).includes(current) ? current : '';
+  const catalog = S.engines[AGENT_ENGINE[agent]]?.models;
+  const keep = !catalog?.length || effortsFor(agent, model).includes(current) ? current : '';
   formField(name).outerHTML = effortSelectHtml(agent, model, keep, `name="${name}"`);
 }
 
@@ -7380,8 +7383,8 @@ async function submitDialog(e) {
     permission: formField('permission').value,
     collab: formField('collab').checked,
     maxAutoTurns: Number(formField('maxAutoTurns').value),
-    models: Object.fromEntries(AGENT_IDS.map((a) => [a, formField(fieldName('model', a)).value])),
-    efforts: Object.fromEntries(AGENT_IDS.map((a) => [a, formField(fieldName('effort', a)).value])),
+    models: Object.fromEntries(members.map((a) => [a, formField(fieldName('model', a)).value])),
+    efforts: Object.fromEntries(members.map((a) => [a, formField(fieldName('effort', a)).value])),
     fast: Object.fromEntries([...speedDraft].filter(([a]) => members.includes(a) && formField(fieldName('fast', a)))),
   };
   body.folder = $('#set-folder').value || null; // 传 null 就是移出收纳组
