@@ -8,7 +8,7 @@
 
 ## 在 Windows 上安装（给同事看的）
 
-**Windows 10 / 11 x64**：到 [Windows 完整安装包](https://github.com/Lenka0605/ClawChat/releases/tag/win-v1.1.0) 下载 `ClawChat_1.1.0_x64-setup.exe`，双击安装，完成后打开 ClawChat 就能进入聊天。主程序、Node.js 和 Git 都已内置，无需另下源码、跑脚本或选择文件夹。缺少 WebView2 时安装过程需要联网。安装包未做商业代码签名，可核对发布页的 SHA256SUMS.txt。
+**Windows 10 / 11 x64**：到 [Windows 完整安装包](https://github.com/Lenka0605/ClawChat/releases/tag/win-v1.1.1) 下载 `ClawChat_1.1.1_x64-setup.exe`，双击安装，完成后打开 ClawChat 就能进入聊天。主程序、Node.js 和 Git 都已内置，无需另下源码、跑脚本或选择文件夹。缺少 WebView2 时安装过程需要联网。安装包未做商业代码签名，可核对发布页的 SHA256SUMS.txt。
 
 首次使用某位 AI 时，按应用提示安装对应工具并登录或填写自己的 API Key。原有聊天记录、记忆与配置仍在用户目录的 `.clawchat` 中。旧版已选择的有效程序目录会继续使用，请先保留。日常升级在「设置 → 软件更新」里完成。
 

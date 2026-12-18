@@ -2,7 +2,7 @@
 
 ## 安装与使用
 
-1. 在 [Windows 发布页](https://github.com/Lenka0605/ClawChat/releases/tag/win-v1.1.0) 下载 `ClawChat_1.1.0_x64-setup.exe`，双击安装，完成后打开 ClawChat。支持 Windows 10 / 11 x64。可核对同页的 SHA256SUMS.txt，安装包未做商业代码签名。
+1. 在 [Windows 发布页](https://github.com/Lenka0605/ClawChat/releases/tag/win-v1.1.1) 下载 `ClawChat_1.1.1_x64-setup.exe`，双击安装，完成后打开 ClawChat。支持 Windows 10 / 11 x64。可核对同页的 SHA256SUMS.txt，安装包未做商业代码签名。
 2. 第一次启动自动准备主程序并进入聊天，无需另装 Node.js、Git 或运行安装脚本。首次使用 AI 仍需安装对应工具并登录账号或填写 API Key。没有账号的用户可先打开设置。
 3. 已有的聊天记录、AI 会话和配置保留在用户目录的 `.clawchat` 下。旧版已选的有效程序目录继续使用，否则客户端会从内置包安装到 `%LOCALAPPDATA%\com.clawchat.desktop\program`，不会覆盖已有程序。自动启动失败时，可在启动帮助里选包含 server.js 和 package.json 的目录。
 4. 关窗口会收进托盘。单击托盘图标恢复，右键「退出」保存记忆并关闭后台。
